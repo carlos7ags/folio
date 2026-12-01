@@ -111,6 +111,52 @@ func TestAddDocumentTimestamp(t *testing.T) {
 	}
 }
 
+// TestSignPDF_BLTAWidgetsOnFirstPage checks that the B-LTA document
+// timestamp widget, like the signature widget, is listed in the first
+// page's /Annots with /P pointing back to that page.
+func TestSignPDF_BLTAWidgetsOnFirstPage(t *testing.T) {
+	srv, _ := newTestTSA(t, testSigner(t))
+	defer srv.Close()
+
+	signed, err := SignPDF(minimalPDF(t), Options{
+		Signer:    testSigner(t),
+		Level:     LevelBLTA,
+		TSAClient: NewTSAClient(srv.URL),
+	})
+	if err != nil {
+		t.Fatalf("SignPDF: %v", err)
+	}
+
+	annots := assertSigWidgetsOnFirstPage(t, signed, 2)
+	if len(annots) != 2 {
+		t.Fatalf("first page /Annots has %d entries, want 2", len(annots))
+	}
+
+	rep, err := Verify(signed, VerifyOptions{})
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if len(rep.Signatures) != 2 {
+		t.Fatalf("len(rep.Signatures) = %d, want 2", len(rep.Signatures))
+	}
+	var sawTimestamp bool
+	for _, s := range rep.Signatures {
+		if s.IsDocTimeStamp {
+			sawTimestamp = true
+			if !s.DigestValid || !s.ByteRangeCoversFile {
+				t.Errorf("document timestamp DigestValid/ByteRangeCoversFile = %v/%v, want true/true",
+					s.DigestValid, s.ByteRangeCoversFile)
+			}
+		} else if !s.DigestValid || !s.SignatureValid {
+			t.Errorf("signature DigestValid/SignatureValid = %v/%v, want true/true",
+				s.DigestValid, s.SignatureValid)
+		}
+	}
+	if !sawTimestamp {
+		t.Error("no document timestamp in the report")
+	}
+}
+
 // TestAddDocumentTimestamp_DirectAcroFormDict covers the case where the
 // catalog's /AcroForm entry is a direct dictionary rather than an indirect
 // reference, ensuring buildAcroFormWithExisting also preserves fields in

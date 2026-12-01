@@ -19,6 +19,7 @@ import (
 
 	"github.com/carlos7ags/folio/core"
 	"github.com/carlos7ags/folio/document"
+	"github.com/carlos7ags/folio/reader"
 )
 
 // --- Test helpers ---
@@ -557,6 +558,186 @@ func TestSignPDF_BTWithoutTSA(t *testing.T) {
 	}
 }
 
+// --- Signature widget placement tests ---
+
+func TestSignPDF_WidgetOnFirstPage(t *testing.T) {
+	tests := []struct {
+		name string
+		pdf  func(t *testing.T) []byte
+	}{
+		{"no prior annots", func(t *testing.T) []byte { return pdfWithPages(t, 2) }},
+		{"direct annots array", pdfWithLink},
+		{"indirect annots array", func(t *testing.T) []byte { return withIndirectAnnots(t, pdfWithLink(t)) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pdf := tc.pdf(t)
+			before := firstPageAnnots(t, pdf)
+
+			signed := signTestPDF(t, pdf)
+
+			annots := assertSigWidgetsOnFirstPage(t, signed, 1)
+			if len(annots) != len(before)+1 {
+				t.Fatalf("first page /Annots has %d entries, want %d", len(annots), len(before)+1)
+			}
+			for i, ref := range before {
+				if !sameRef(annots[i], ref) {
+					t.Errorf("/Annots[%d] = %v, want existing annotation %v", i, annots[i], ref)
+				}
+			}
+
+			// The signature covers the page update and the whole file
+			// apart from /Contents.
+			rep, err := Verify(signed, VerifyOptions{})
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+			if len(rep.Signatures) != 1 {
+				t.Fatalf("len(rep.Signatures) = %d, want 1", len(rep.Signatures))
+			}
+			got := rep.Signatures[0]
+			if !got.DigestValid || !got.SignatureValid || !got.ByteRangeCoversFile {
+				t.Errorf("DigestValid/SignatureValid/ByteRangeCoversFile = %v/%v/%v, want all true",
+					got.DigestValid, got.SignatureValid, got.ByteRangeCoversFile)
+			}
+		})
+	}
+}
+
+func TestSignPDF_WidgetOnlyOnFirstPage(t *testing.T) {
+	signed := signTestPDF(t, pdfWithPages(t, 2))
+
+	r, err := reader.Parse(signed)
+	if err != nil {
+		t.Fatalf("reader.Parse: %v", err)
+	}
+	second, err := r.Page(1)
+	if err != nil {
+		t.Fatalf("Page(1): %v", err)
+	}
+	if annots := second.Dict().Get("Annots"); annots != nil {
+		t.Errorf("second page /Annots = %v, want none", annots)
+	}
+}
+
+func TestSignPDF_IndirectAnnotsArrayUnchanged(t *testing.T) {
+	pdf := withIndirectAnnots(t, pdfWithLink(t))
+	r, err := reader.Parse(pdf)
+	if err != nil {
+		t.Fatalf("reader.Parse: %v", err)
+	}
+	pageRef, _ := testFirstPage(t, r)
+	pageObj, err := r.ResolveObject(pageRef)
+	if err != nil {
+		t.Fatalf("resolve first page: %v", err)
+	}
+	arrRef, ok := pageObj.(*core.PdfDictionary).Get("Annots").(*core.PdfIndirectReference)
+	if !ok {
+		t.Fatal("fixture /Annots is not an indirect reference")
+	}
+
+	signed := signTestPDF(t, pdf)
+
+	// The page now holds a direct array; the old array object keeps
+	// only the link, so no other page that shares it gains the widget.
+	sr, err := reader.Parse(signed)
+	if err != nil {
+		t.Fatalf("reader.Parse(signed): %v", err)
+	}
+	_, pageDict := testFirstPage(t, sr)
+	if _, ok := pageDict.Get("Annots").(*core.PdfArray); !ok {
+		t.Errorf("signed first page /Annots = %T, want a direct array", pageDict.Get("Annots"))
+	}
+	arrObj, err := sr.ResolveObject(arrRef)
+	if err != nil {
+		t.Fatalf("resolve old /Annots array: %v", err)
+	}
+	if arr, ok := arrObj.(*core.PdfArray); !ok || arr.Len() != 1 {
+		t.Errorf("old /Annots array object = %v, want the one link annotation", arrObj)
+	}
+}
+
+func TestSignPDF_SecondSignatureKeepsFirstWidget(t *testing.T) {
+	first := signTestPDF(t, minimalPDF(t))
+	firstAnnots := firstPageAnnots(t, first)
+
+	second := signTestPDF(t, first)
+
+	annots := assertSigWidgetsOnFirstPage(t, second, 2)
+	if len(annots) != 2 {
+		t.Fatalf("first page /Annots has %d entries, want 2", len(annots))
+	}
+	if !sameRef(annots[0], firstAnnots[0]) {
+		t.Errorf("/Annots[0] = %v, want the first signature widget %v", annots[0], firstAnnots[0])
+	}
+
+	rep, err := Verify(second, VerifyOptions{})
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if len(rep.Signatures) != 2 {
+		t.Fatalf("len(rep.Signatures) = %d, want 2", len(rep.Signatures))
+	}
+	covering := 0
+	for i, s := range rep.Signatures {
+		if !s.DigestValid || !s.SignatureValid {
+			t.Errorf("signature %d DigestValid/SignatureValid = %v/%v, want true/true",
+				i, s.DigestValid, s.SignatureValid)
+		}
+		if s.ByteRangeCoversFile {
+			covering++
+		}
+	}
+	// Only the second signature reaches the end of the file; the first
+	// still covers its own revision.
+	if covering != 1 {
+		t.Errorf("%d signatures cover the whole file, want 1", covering)
+	}
+}
+
+func TestBuildPageWithWidget_AnnotsEntry(t *testing.T) {
+	r, err := reader.Parse(minimalPDF(t))
+	if err != nil {
+		t.Fatalf("reader.Parse: %v", err)
+	}
+	const widgetObjNum = 99
+
+	tests := []struct {
+		name    string
+		annots  core.PdfObject
+		wantLen int
+		wantErr bool
+	}{
+		{"null", core.NewPdfNull(), 1, false},
+		{"not an array", core.NewPdfName("Bogus"), 0, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			page := core.NewPdfDictionary()
+			page.Set("Type", core.NewPdfName("Page"))
+			page.Set("Annots", tc.annots)
+
+			got, err := buildPageWithWidget(r, page, widgetObjNum)
+			if tc.wantErr {
+				if err == nil {
+					t.Error("expected error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("buildPageWithWidget: %v", err)
+			}
+			annots, ok := got.Get("Annots").(*core.PdfArray)
+			if !ok || annots.Len() != tc.wantLen {
+				t.Fatalf("/Annots = %v, want %d entries", got.Get("Annots"), tc.wantLen)
+			}
+			if !sameRef(annots.At(annots.Len()-1), core.NewPdfIndirectReference(widgetObjNum, 0)) {
+				t.Errorf("last /Annots entry = %v, want %d 0 R", annots.At(annots.Len()-1), widgetObjNum)
+			}
+		})
+	}
+}
+
 // --- TLV / ASN.1 helper tests ---
 
 func TestMarshalTLV(t *testing.T) {
@@ -818,6 +999,232 @@ func TestSignPDF_BLT(t *testing.T) {
 }
 
 // --- Helpers ---
+
+// pdfWithPages returns a document with n blank pages and no annotations.
+func pdfWithPages(t *testing.T, n int) []byte {
+	t.Helper()
+	doc := document.NewDocument(document.PageSizeLetter)
+	for range n {
+		doc.AddPage()
+	}
+	var buf bytes.Buffer
+	if _, err := doc.WriteTo(&buf); err != nil {
+		t.Fatalf("generate PDF: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// pdfWithLink returns a one-page document whose page has a link annotation
+// in a direct /Annots array.
+func pdfWithLink(t *testing.T) []byte {
+	t.Helper()
+	doc := document.NewDocument(document.PageSizeLetter)
+	page := doc.AddPage()
+	page.AddLink([4]float64{72, 72, 144, 96}, "https://example.com")
+	var buf bytes.Buffer
+	if _, err := doc.WriteTo(&buf); err != nil {
+		t.Fatalf("generate PDF: %v", err)
+	}
+	if _, ok := testFirstPageDict(t, buf.Bytes()).Get("Annots").(*core.PdfArray); !ok {
+		t.Fatal("fixture first page has no direct /Annots array")
+	}
+	return buf.Bytes()
+}
+
+// withIndirectAnnots moves the first page's direct /Annots array into its
+// own object through an incremental update, so /Annots becomes an indirect
+// reference.
+func withIndirectAnnots(t *testing.T, pdf []byte) []byte {
+	t.Helper()
+	r, err := reader.Parse(pdf)
+	if err != nil {
+		t.Fatalf("reader.Parse: %v", err)
+	}
+	prevXref, err := findStartXref(pdf)
+	if err != nil {
+		t.Fatalf("findStartXref: %v", err)
+	}
+	pageRef, pageDict := testFirstPage(t, r)
+	annots, ok := pageDict.Get("Annots").(*core.PdfArray)
+	if !ok {
+		t.Fatal("first page has no direct /Annots array")
+	}
+
+	arrObjNum := r.MaxObjectNumber() + 1
+	page := core.NewPdfDictionary()
+	for key, value := range pageDict.All() {
+		page.Set(key, value)
+	}
+	page.Set("Annots", core.NewPdfIndirectReference(arrObjNum, 0))
+
+	iw := newIncrementalWriter(pdf, prevXref, r.Trailer())
+	iw.addObject(arrObjNum, core.NewPdfArray(arrayElements(annots)...))
+	iw.addObject(pageRef.Num(), page)
+	out, err := iw.write()
+	if err != nil {
+		t.Fatalf("incrementalWriter.write: %v", err)
+	}
+	return out
+}
+
+// signTestPDF signs pdf at B-B with a fresh RSA key.
+func signTestPDF(t *testing.T, pdf []byte) []byte {
+	t.Helper()
+	key, cert := generateTestRSACert(t)
+	signer, err := NewLocalSigner(key, []*x509.Certificate{cert})
+	if err != nil {
+		t.Fatalf("NewLocalSigner: %v", err)
+	}
+	signed, err := SignPDF(pdf, Options{Signer: signer, Level: LevelBB, SigningTime: time.Now()})
+	if err != nil {
+		t.Fatalf("SignPDF: %v", err)
+	}
+	return signed
+}
+
+// testFirstPage returns the first page's reference and dictionary, read
+// straight from the catalog's /Pages /Kids rather than through firstPage.
+// The document package writes a flat page tree.
+func testFirstPage(t *testing.T, r *reader.PdfReader) (*core.PdfIndirectReference, *core.PdfDictionary) {
+	t.Helper()
+	pagesObj, err := r.ResolveObject(r.Catalog().Get("Pages"))
+	if err != nil {
+		t.Fatalf("resolve /Pages: %v", err)
+	}
+	pages, ok := pagesObj.(*core.PdfDictionary)
+	if !ok {
+		t.Fatal("/Pages is not a dictionary")
+	}
+	kids, ok := pages.Get("Kids").(*core.PdfArray)
+	if !ok || kids.Len() == 0 {
+		t.Fatal("/Pages has no /Kids")
+	}
+	ref, ok := kids.At(0).(*core.PdfIndirectReference)
+	if !ok {
+		t.Fatal("/Kids[0] is not an indirect reference")
+	}
+	pageObj, err := r.ResolveObject(ref)
+	if err != nil {
+		t.Fatalf("resolve first page: %v", err)
+	}
+	pageDict, ok := pageObj.(*core.PdfDictionary)
+	if !ok {
+		t.Fatal("first page is not a dictionary")
+	}
+	return ref, pageDict
+}
+
+// testFirstPageDict parses pdf and returns its first page dictionary.
+func testFirstPageDict(t *testing.T, pdf []byte) *core.PdfDictionary {
+	t.Helper()
+	r, err := reader.Parse(pdf)
+	if err != nil {
+		t.Fatalf("reader.Parse: %v", err)
+	}
+	_, d := testFirstPage(t, r)
+	return d
+}
+
+// firstPageAnnots returns the entries of the first page's /Annots,
+// resolving an indirect array, or nil when the page has none.
+func firstPageAnnots(t *testing.T, pdf []byte) []core.PdfObject {
+	t.Helper()
+	r, err := reader.Parse(pdf)
+	if err != nil {
+		t.Fatalf("reader.Parse: %v", err)
+	}
+	_, pageDict := testFirstPage(t, r)
+	entry := pageDict.Get("Annots")
+	if entry == nil {
+		return nil
+	}
+	obj, err := r.ResolveObject(entry)
+	if err != nil {
+		t.Fatalf("resolve /Annots: %v", err)
+	}
+	arr, ok := obj.(*core.PdfArray)
+	if !ok {
+		t.Fatalf("/Annots = %T, want an array", obj)
+	}
+	return arrayElements(arr)
+}
+
+// assertSigWidgetsOnFirstPage checks that the AcroForm holds wantWidgets
+// signature fields, that each is listed in the first page's /Annots, and
+// that each one's /P points to that page. It returns the page's /Annots.
+func assertSigWidgetsOnFirstPage(t *testing.T, pdf []byte, wantWidgets int) []core.PdfObject {
+	t.Helper()
+	r, err := reader.Parse(pdf)
+	if err != nil {
+		t.Fatalf("reader.Parse: %v", err)
+	}
+	pageRef, _ := testFirstPage(t, r)
+	annots := firstPageAnnots(t, pdf)
+
+	afObj, err := r.ResolveObject(r.Catalog().Get("AcroForm"))
+	if err != nil {
+		t.Fatalf("resolve /AcroForm: %v", err)
+	}
+	af, ok := afObj.(*core.PdfDictionary)
+	if !ok {
+		t.Fatal("/AcroForm is not a dictionary")
+	}
+	fields, ok := af.Get("Fields").(*core.PdfArray)
+	if !ok {
+		t.Fatal("/AcroForm /Fields is not an array")
+	}
+
+	widgets := 0
+	for _, fieldRef := range fields.All() {
+		fieldObj, err := r.ResolveObject(fieldRef)
+		if err != nil {
+			t.Fatalf("resolve field %v: %v", fieldRef, err)
+		}
+		field, ok := fieldObj.(*core.PdfDictionary)
+		if !ok {
+			continue
+		}
+		if ft, ok := field.Get("FT").(*core.PdfName); !ok || ft.Value != "Sig" {
+			continue
+		}
+		widgets++
+		if !sameRef(field.Get("P"), pageRef) {
+			t.Errorf("widget %v /P = %v, want first page %v", fieldRef, field.Get("P"), pageRef)
+		}
+		listed := false
+		for _, a := range annots {
+			if sameRef(a, fieldRef) {
+				listed = true
+			}
+		}
+		if !listed {
+			t.Errorf("widget %v is not in the first page's /Annots %v", fieldRef, annots)
+		}
+	}
+	if widgets != wantWidgets {
+		t.Errorf("found %d signature widgets, want %d", widgets, wantWidgets)
+	}
+	return annots
+}
+
+// arrayElements returns the elements of arr in order.
+func arrayElements(arr *core.PdfArray) []core.PdfObject {
+	out := make([]core.PdfObject, 0, arr.Len())
+	for _, e := range arr.All() {
+		out = append(out, e)
+	}
+	return out
+}
+
+// sameRef reports whether a and b are indirect references to the same object.
+func sameRef(a, b core.PdfObject) bool {
+	ra, ok := a.(*core.PdfIndirectReference)
+	if !ok {
+		return false
+	}
+	rb, ok := b.(*core.PdfIndirectReference)
+	return ok && ra.Num() == rb.Num() && ra.Gen() == rb.Gen()
+}
 
 func buildFakeTrailer() *core.PdfDictionary {
 	d := core.NewPdfDictionary()
