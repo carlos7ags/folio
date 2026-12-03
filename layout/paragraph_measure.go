@@ -4,6 +4,7 @@
 package layout
 
 import (
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/carlos7ags/folio/font"
@@ -406,6 +407,16 @@ func (p *Paragraph) measureWords(maxWidth float64) ([]Word, float64) {
 						prev.Width += prev.LetterSpacing * float64(utf8.RuneCountInString(prevMeasureText)-1)
 					}
 					text = rest
+					// glueAdjacentRuns zeroed the gap after the previous
+					// word because this run abuts it. That gap now follows
+					// the punctuation, so restore it when whitespace comes
+					// next (", or") or the run ends here ("." + " Next"):
+					// splitWords drops the leading whitespace of rest. The
+					// next run's glueAdjacentRuns zeroes it again if that
+					// run abuts this one.
+					if r, _ := utf8.DecodeRuneInString(rest); rest == "" || unicode.IsSpace(r) {
+						prev.SpaceAfter = spaceW
+					}
 				}
 			}
 		}

@@ -4,6 +4,7 @@
 package layout
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/carlos7ags/folio/font"
@@ -265,6 +266,82 @@ func TestPunctuationMergeMatchesSingleRun(t *testing.T) {
 		if singleWords[i].Text != multiWords[i].Text {
 			t.Errorf("word %d: single=%q multi=%q", i, singleWords[i].Text, multiWords[i].Text)
 		}
+	}
+}
+
+// TestPunctuationMergeKeepsFollowingSpace verifies that the space after
+// punctuation merged from the next run survives the merge. "Club" +
+// ", or from" must measure like the single run "Club, or from", with a
+// space between "Club," and "or", not "Club,or from".
+func TestPunctuationMergeKeepsFollowingSpace(t *testing.T) {
+	tests := []struct {
+		name          string
+		runs          []string
+		letterSpacing float64
+		wordSpacing   float64
+	}{
+		{name: "comma", runs: []string{"Club", ", or from"}},
+		{name: "period", runs: []string{"events", ". This release"}},
+		{name: "punctuation-only run", runs: []string{"events", ".", " This release"}},
+		{name: "newline", runs: []string{"Club", ",\nor"}},
+		{name: "no-break space", runs: []string{"Club", ", or"}},
+		{name: "letter-spacing", runs: []string{"Club", ", or"}, letterSpacing: 2},
+		{name: "word-spacing", runs: []string{"Club", ", or"}, wordSpacing: 10},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := func(text string) TextRun {
+				r := NewRun(text, font.Helvetica, 12)
+				r.LetterSpacing = tt.letterSpacing
+				r.WordSpacing = tt.wordSpacing
+				return r
+			}
+			var runs []TextRun
+			for _, s := range tt.runs {
+				runs = append(runs, run(s))
+			}
+			single, _ := NewStyledParagraph(run(strings.Join(tt.runs, ""))).measureWords(400)
+			multi, _ := NewStyledParagraph(runs...).measureWords(400)
+			if len(single) != len(multi) {
+				t.Fatalf("word count differs: single=%d multi=%d", len(single), len(multi))
+			}
+			for i := range single {
+				s, m := single[i], multi[i]
+				if s.Text != m.Text || s.Width != m.Width || s.SpaceAfter != m.SpaceAfter {
+					t.Errorf("word %d: single=%q (width %.2f, SpaceAfter %.2f) multi=%q (width %.2f, SpaceAfter %.2f)",
+						i, s.Text, s.Width, s.SpaceAfter, m.Text, m.Width, m.SpaceAfter)
+				}
+			}
+		})
+	}
+}
+
+// TestPunctuationMergeStaysGluedWithoutSpace verifies that merged
+// punctuation stays flush with the next word when no whitespace follows
+// it, either in the same run (",or") or in the next run ("." + "Next").
+func TestPunctuationMergeStaysGluedWithoutSpace(t *testing.T) {
+	tests := []struct {
+		name string
+		runs []string
+		want string
+	}{
+		{name: "same run", runs: []string{"Club", ",or"}, want: "Club,"},
+		{name: "next run", runs: []string{"events", ".", "Next"}, want: "events."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var runs []TextRun
+			for _, s := range tt.runs {
+				runs = append(runs, NewRun(s, font.Helvetica, 12))
+			}
+			words, _ := NewStyledParagraph(runs...).measureWords(400)
+			if len(words) != 2 || words[0].Text != tt.want {
+				t.Fatalf("expected [%q, next word], got %v", tt.want, words)
+			}
+			if words[0].SpaceAfter != 0 {
+				t.Errorf("%q SpaceAfter = %.2f, want 0 (glued to next word)", words[0].Text, words[0].SpaceAfter)
+			}
+		})
 	}
 }
 
