@@ -51,6 +51,30 @@ func TestSerializeContentOpsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSerializeContentOpsHexStringsAndNames checks that hex strings and
+// names with #xx escapes, as LibreOffice writes them, survive a rewrite.
+func TestSerializeContentOpsHexStringsAndNames(t *testing.T) {
+	input := []byte("/Text#20body <</MCID 1>> BDC\nBT\n/F1 12 Tf\n[<0102>1<03>]TJ\nET\nEMC\n")
+	ops := ParseContentStream(input)
+	ops2 := ParseContentStream(serializeContentOps(ops))
+	if len(ops2) != len(ops) {
+		t.Fatalf("round-trip op count: got %d, want %d", len(ops2), len(ops))
+	}
+	for i := range ops {
+		if ops[i].Operator != ops2[i].Operator || len(ops[i].Operands) != len(ops2[i].Operands) {
+			t.Fatalf("op %d: got %q %v, want %q %v", i, ops2[i].Operator, ops2[i].Operands, ops[i].Operator, ops[i].Operands)
+		}
+		for j := range ops[i].Operands {
+			// Positions shift with the written form; compare the values.
+			a, b := ops[i].Operands[j], ops2[i].Operands[j]
+			a.Pos, b.Pos = 0, 0
+			if a != b {
+				t.Errorf("op %d operand %d: got %+v, want %+v", i, j, b, a)
+			}
+		}
+	}
+}
+
 // TestRectsOverlap verifies rectangle overlap detection.
 func TestRectsOverlap(t *testing.T) {
 	tests := []struct {

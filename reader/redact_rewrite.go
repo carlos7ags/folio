@@ -4,9 +4,12 @@
 package reader
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/carlos7ags/folio/core"
 )
 
 // Standard typographic proportions relative to the font em-square, used
@@ -57,9 +60,12 @@ func serializeToken(tok Token) string {
 	case TokenString:
 		return "(" + escapePDFString(tok.Value) + ")"
 	case TokenHexString:
-		return "<" + tok.Value + ">"
+		return "<" + hex.EncodeToString([]byte(tok.Value)) + ">"
 	case TokenName:
-		return "/" + tok.Value
+		// the tokenizer decoded #xx escapes; write them back
+		var b strings.Builder
+		_, _ = core.NewPdfName(tok.Value).WriteTo(&b)
+		return b.String()
 	case TokenBool:
 		return tok.Value
 	case TokenNull:
