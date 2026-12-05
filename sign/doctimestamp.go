@@ -90,11 +90,16 @@ func AddDocumentTimestamp(pdfBytes []byte, tsaClient *TSAClient, hashFunc crypto
 
 	nextObjNum := r.MaxObjectNumber() + 1
 
+	pageRef, pageDict, err := firstPage(r)
+	if err != nil {
+		return nil, err
+	}
+
 	// Build document timestamp dictionary.
 	tsDict := &docTimestampDict{}
 
 	// Build signature field for the timestamp.
-	tsFieldDict := buildDocTimestampField(nextObjNum+1, nextObjNum)
+	tsFieldDict := buildDocTimestampField(nextObjNum+1, nextObjNum, pageRef)
 
 	// Build AcroForm update that includes this new field.
 	// We need to merge with existing AcroForm fields.
@@ -118,12 +123,19 @@ func AddDocumentTimestamp(pdfBytes []byte, tsaClient *TSAClient, hashFunc crypto
 	// Build updated catalog with new AcroForm.
 	updatedCatalog := cloneCatalogWithAcroForm(catalog, acroFormObjNum)
 
+	// List the timestamp widget on the first page.
+	updatedPage, err := buildPageWithWidget(r, pageDict, tsFieldObjNum)
+	if err != nil {
+		return nil, err
+	}
+
 	// Prepare incremental update.
 	iw := newIncrementalWriter(pdfBytes, prevXref, trailer)
 	iw.addObject(tsDictObjNum, tsDict)
 	iw.addObject(tsFieldObjNum, tsFieldDict)
 	iw.addObject(acroFormObjNum, acroFormDict)
 	iw.addObject(catalogObjNum, updatedCatalog)
+	iw.addObject(pageRef.Num(), updatedPage)
 
 	// Write PDF with placeholders.
 	result, err := iw.write()
@@ -160,13 +172,15 @@ func AddDocumentTimestamp(pdfBytes []byte, tsaClient *TSAClient, hashFunc crypto
 }
 
 // buildDocTimestampField creates a signature field for a document timestamp.
-func buildDocTimestampField(objNum, tsDictObjNum int) *core.PdfDictionary {
+// /P names the page whose /Annots lists the widget (see buildPageWithWidget).
+func buildDocTimestampField(objNum, tsDictObjNum int, pageRef *core.PdfIndirectReference) *core.PdfDictionary {
 	d := core.NewPdfDictionary()
 	d.Set("Type", core.NewPdfName("Annot"))
 	d.Set("Subtype", core.NewPdfName("Widget"))
 	d.Set("FT", core.NewPdfName("Sig"))
 	d.Set("T", core.NewPdfLiteralString("DocTimeStamp"))
 	d.Set("V", core.NewPdfIndirectReference(tsDictObjNum, 0))
+	d.Set("P", pageRef)
 	d.Set("F", core.NewPdfInteger(132))
 	d.Set("Rect", core.NewPdfArray(
 		core.NewPdfInteger(0), core.NewPdfInteger(0),

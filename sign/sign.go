@@ -117,9 +117,10 @@ func SignPDF(pdfBytes []byte, opts Options) ([]byte, error) {
 
 	// Object layout:
 	//   nextObjNum     = signature dictionary (with ByteRange/Contents placeholders)
-	//   nextObjNum + 1 = signature field (widget annotation, /V → sig dict)
+	//   nextObjNum + 1 = signature field (widget annotation, /V → sig dict, /P → first page)
 	//   nextObjNum + 2 = AcroForm dictionary (/Fields → sig field, /SigFlags 3)
 	//   catalog obj    = updated catalog (overrides original, adds /AcroForm)
+	//   first page obj = updated first page (overrides original, /Annots → sig field)
 	sigDictObjNum := nextObjNum
 	sigFieldObjNum := nextObjNum + 1
 	acroFormObjNum := nextObjNum + 2
@@ -130,12 +131,22 @@ func SignPDF(pdfBytes []byte, opts Options) ([]byte, error) {
 		return nil, err
 	}
 
+	pageRef, pageDict, err := firstPage(r)
+	if err != nil {
+		return nil, err
+	}
+
 	// Build objects.
 	sigDict := buildSigDict(opts.Name, opts.Location, opts.Reason, opts.ContactInfo)
-	sigFieldDict := buildSigField(sigFieldObjNum, sigDictObjNum)
+	sigFieldDict := buildSigField(sigFieldObjNum, sigDictObjNum, pageRef)
 	acroFormDict := buildAcroForm(r, sigFieldObjNum)
 
 	updatedCatalog, err := buildCatalogWithAcroForm(r, acroFormObjNum)
+	if err != nil {
+		return nil, err
+	}
+
+	updatedPage, err := buildPageWithWidget(r, pageDict, sigFieldObjNum)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +157,7 @@ func SignPDF(pdfBytes []byte, opts Options) ([]byte, error) {
 	iw.addObject(sigFieldObjNum, sigFieldDict)
 	iw.addObject(acroFormObjNum, acroFormDict)
 	iw.addObject(catalogObjNum, updatedCatalog) // overrides original catalog
+	iw.addObject(pageRef.Num(), updatedPage)    // overrides original first page
 
 	// Write the PDF with placeholders.
 	signedPDF, err := iw.write()
@@ -236,14 +248,16 @@ func addValidationData(pdfBytes []byte, opts Options, sigDictObjNum int, sigCont
 
 // buildSigField creates a signature field dictionary with a widget annotation.
 // The field name includes the object number to ensure uniqueness across
-// multiple signatures on the same document.
-func buildSigField(objNum, sigDictObjNum int) *core.PdfDictionary {
+// multiple signatures on the same document. /P names the page whose /Annots
+// lists the widget (see buildPageWithWidget).
+func buildSigField(objNum, sigDictObjNum int, pageRef *core.PdfIndirectReference) *core.PdfDictionary {
 	d := core.NewPdfDictionary()
 	d.Set("Type", core.NewPdfName("Annot"))
 	d.Set("Subtype", core.NewPdfName("Widget"))
 	d.Set("FT", core.NewPdfName("Sig"))
 	d.Set("T", core.NewPdfLiteralString(fmt.Sprintf("Signature%d", objNum)))
 	d.Set("V", core.NewPdfIndirectReference(sigDictObjNum, 0))
+	d.Set("P", pageRef)
 	d.Set("F", core.NewPdfInteger(132)) // Print + Locked
 	// Invisible signature (zero-size rectangle).
 	d.Set("Rect", core.NewPdfArray(
@@ -251,6 +265,106 @@ func buildSigField(objNum, sigDictObjNum int) *core.PdfDictionary {
 		core.NewPdfInteger(0), core.NewPdfInteger(0),
 	))
 	return d
+}
+
+// maxPageTreeDepth caps the page tree walk in firstPage, matching the
+// reader's own limit, so a cyclic or hostile tree cannot recurse forever.
+const maxPageTreeDepth = 256
+
+// firstPage returns the indirect reference and dictionary of the first leaf
+// in the page tree. Signature widgets go on this page: a widget annotation
+// must be listed in a page's /Annots, and its /P must point back to that
+// page (ISO 32000-1 §12.5.2). Without both, Adobe Reader does not show the
+// signature.
+func firstPage(r *reader.PdfReader) (*core.PdfIndirectReference, *core.PdfDictionary, error) {
+	catalog := r.Catalog()
+	if catalog == nil {
+		return nil, nil, errors.New("sign: could not read catalog")
+	}
+	ref, dict, err := findFirstPage(r, catalog.Get("Pages"), 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ref == nil {
+		return nil, nil, errors.New("sign: document has no pages")
+	}
+	return ref, dict, nil
+}
+
+// findFirstPage walks the page tree depth first from node and returns the
+// first /Type /Page leaf, or nil if the subtree holds no pages.
+func findFirstPage(r *reader.PdfReader, node core.PdfObject, depth int) (*core.PdfIndirectReference, *core.PdfDictionary, error) {
+	if depth > maxPageTreeDepth {
+		return nil, nil, fmt.Errorf("sign: page tree deeper than %d levels", maxPageTreeDepth)
+	}
+	ref, ok := node.(*core.PdfIndirectReference)
+	if !ok {
+		return nil, nil, errors.New("sign: page tree node is not an indirect reference")
+	}
+	obj, err := r.ResolveObject(ref)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sign: resolve page tree node %d: %w", ref.Num(), err)
+	}
+	dict, ok := obj.(*core.PdfDictionary)
+	if !ok {
+		return nil, nil, fmt.Errorf("sign: page tree node %d is not a dictionary", ref.Num())
+	}
+	if name, ok := dict.Get("Type").(*core.PdfName); ok && name.Value == "Page" {
+		return ref, dict, nil
+	}
+
+	kidsObj, err := r.ResolveObject(dict.Get("Kids"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("sign: resolve page tree /Kids: %w", err)
+	}
+	kids, ok := kidsObj.(*core.PdfArray)
+	if !ok {
+		return nil, nil, nil
+	}
+	for _, kid := range kids.All() {
+		pageRef, pageDict, err := findFirstPage(r, kid, depth+1)
+		if err != nil || pageRef != nil {
+			return pageRef, pageDict, err
+		}
+	}
+	return nil, nil, nil
+}
+
+// buildPageWithWidget clones a page dictionary and appends the widget to its
+// /Annots, keeping existing annotations, including earlier signature widgets.
+// The new /Annots is always a direct array. When the original is an indirect
+// reference, the referenced array is left as it was rather than overridden:
+// that keeps the change on this page alone, even if another page shares the
+// same array object.
+func buildPageWithWidget(r *reader.PdfReader, pageDict *core.PdfDictionary, widgetObjNum int) (*core.PdfDictionary, error) {
+	annots := core.NewPdfArray()
+	if entry := pageDict.Get("Annots"); entry != nil {
+		resolved, err := r.ResolveObject(entry)
+		if err != nil {
+			return nil, fmt.Errorf("sign: resolve page /Annots: %w", err)
+		}
+		switch existing := resolved.(type) {
+		case *core.PdfArray:
+			for _, annot := range existing.All() {
+				annots.Add(annot)
+			}
+		case *core.PdfNull:
+			// A null value is the same as an absent key (ISO 32000-1 §7.3.9).
+		default:
+			return nil, errors.New("sign: page /Annots is not an array")
+		}
+	}
+	annots.Add(core.NewPdfIndirectReference(widgetObjNum, 0))
+
+	d := core.NewPdfDictionary()
+	for key, value := range pageDict.All() {
+		if key == "Annots" {
+			continue // Replace with our own.
+		}
+		d.Set(key, value)
+	}
+	d.Set("Annots", annots)
+	return d, nil
 }
 
 // buildAcroForm creates an AcroForm dictionary referencing the signature field.
