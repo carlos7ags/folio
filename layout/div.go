@@ -1197,13 +1197,22 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 
 	// Create overflow Div with remaining children.
 	overflowDiv := &Div{
-		elements:    overflowElements,
-		padding:     d.padding,
-		borders:     d.borders,
-		background:  d.background,
-		bgImage:     d.bgImage,
-		spaceAfter:  d.spaceAfter,
-		shrinkToFit: d.shrinkToFit,
+		elements:     overflowElements,
+		padding:      d.padding,
+		borders:      d.borders,
+		background:   d.background,
+		bgImage:      d.bgImage,
+		spaceAfter:   d.spaceAfter,
+		width:        d.width,
+		widthPct:     d.widthPct,
+		widthUnit:    d.widthUnit,
+		minWidth:     d.minWidth,
+		maxWidth:     d.maxWidth,
+		minWidthUnit: d.minWidthUnit,
+		maxWidthUnit: d.maxWidthUnit,
+		hCenter:      d.hCenter,
+		hRight:       d.hRight,
+		shrinkToFit:  d.shrinkToFit,
 	}
 	return LayoutPlan{
 		Status: LayoutPartial, Consumed: consumed, Blocks: blocks, Overflow: overflowDiv,
