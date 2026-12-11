@@ -649,6 +649,41 @@ func TestDivNegativeMargins(t *testing.T) {
 	}
 }
 
+func TestDivOverflowKeepsHorizontalGeometry(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		div            *Div
+		firstW, firstX float64
+		nextW, nextX   float64
+	}{
+		{"points", NewDiv().SetWidth(90), 90, 0, 90, 0},
+		{"fraction aligned right", NewDiv().SetWidthPercent(0.4).SetHRight(true), 80, 120, 100, 150},
+		{"unit centered", NewDiv().SetWidthUnit(Pct(50)).SetHCenter(true), 100, 50, 125, 62.5},
+		{"minimum", NewDiv().SetWidth(60).SetMinWidth(80), 80, 0, 80, 0},
+		{"maximum", NewDiv().SetMaxWidth(90), 90, 0, 90, 0},
+		{"minimum unit", NewDiv().SetWidth(60).SetMinWidthUnit(Pct(40)), 80, 0, 100, 0},
+		{"maximum unit", NewDiv().SetMaxWidthUnit(Pct(40)), 80, 0, 100, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.div.Add(NewParagraph(strings.Repeat("long text ", 40), font.Helvetica, 12))
+			first := tc.div.PlanLayout(LayoutArea{Width: 200, Height: 50})
+			if first.Status != LayoutPartial || first.Overflow == nil || len(first.Blocks) != 1 {
+				t.Fatalf("expected one block and a continuation, got %v with %d blocks and overflow %T", first.Status, len(first.Blocks), first.Overflow)
+			}
+			if b := first.Blocks[0]; b.Width != tc.firstW || b.X != tc.firstX {
+				t.Errorf("first fragment width and X = %g, %g; want %g, %g", b.Width, b.X, tc.firstW, tc.firstX)
+			}
+			next := first.Overflow.PlanLayout(LayoutArea{Width: 250, Height: 1000})
+			if next.Status != LayoutFull || len(next.Blocks) != 1 {
+				t.Fatalf("expected one final block, got %v with %d blocks", next.Status, len(next.Blocks))
+			}
+			if b := next.Blocks[0]; b.Width != tc.nextW || b.X != tc.nextX {
+				t.Errorf("continuation width and X = %g, %g; want %g, %g", b.Width, b.X, tc.nextW, tc.nextX)
+			}
+		})
+	}
+}
+
 func TestDivOverflowKeepsFollowingChildren(t *testing.T) {
 	// First child is large enough to require multiple pages, so Div must
 	// enqueue both the overflow portion and the remaining siblings.
