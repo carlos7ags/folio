@@ -7565,13 +7565,13 @@ func TestParseTransformWithCalc(t *testing.T) {
 			},
 		},
 		{
-			name: "rotate(calc(45deg + 45deg)) resolves to 90deg",
+			name: "rotate(calc(45deg + 45deg)) resolves to -90deg in PDF coordinates",
 			// Closes #274. Pre-fix parseAngle was calc-blind and this
 			// resolved to 0; the new calc-aware parser walks the
 			// expression tree with angle-native leaves.
 			val: "rotate(calc(45deg + 45deg))",
 			wantOps: []layout.TransformOp{
-				{Type: "rotate", Values: [2]float64{90, 0}},
+				{Type: "rotate", Values: [2]float64{-90, 0}},
 			},
 		},
 		{
