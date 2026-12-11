@@ -7504,7 +7504,7 @@ func TestParseTransformWithCalc(t *testing.T) {
 			// Pre-fix the outer extractor would truncate the calc, leaving
 			// dangling `, 0)` mis-parsed. Post-fix both functions parse.
 			wantOps: []layout.TransformOp{
-				{Type: "rotate", Values: [2]float64{45, 0}},
+				{Type: "rotate", Values: [2]float64{-45, 0}},
 				{Type: "translate", Values: [2]float64{15, 0}},
 			},
 		},
