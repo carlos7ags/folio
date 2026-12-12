@@ -1172,6 +1172,13 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			ovWidth = innerWidth
 		}
 		ovPlan := ov.elem.PlanLayout(LayoutArea{Width: ovWidth, Height: totalH})
+		if ovPlan.Status == LayoutNothing {
+			// An overlay is out of the flow and never carried to another
+			// page: one that does not fit the box it is positioned in is
+			// drawn overflowing it, as an overflowing float is, rather
+			// than not at all.
+			ovPlan = ov.elem.PlanLayout(LayoutArea{Width: ovWidth, Height: 1e9})
+		}
 		for _, block := range ovPlan.Blocks {
 			if ov.rightAligned {
 				// CSS right: position from the right edge of the containing block.

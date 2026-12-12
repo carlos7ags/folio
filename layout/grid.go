@@ -478,7 +478,9 @@ func (g *Grid) PlanLayout(area LayoutArea) LayoutPlan {
 	// Check for overflow: find last row that fits completely.
 	maxContentH := area.Height - g.spaceBefore - g.spaceAfter
 	if totalH > maxContentH+0.01 {
-		return g.buildOverflowResult(cells, cellPlans, colX, colWidths, rowY, rowHeights, numRows, numCols, area, maxContentH)
+		if plan, split := g.buildOverflowResult(cells, cellPlans, colX, colWidths, rowY, rowHeights, numRows, numCols, area, maxContentH); split {
+			return plan
+		}
 	}
 
 	// Step 5: Position all cell blocks with alignment.
@@ -712,30 +714,64 @@ func (g *Grid) applyAlignContent(rowY, rowHeights []float64, numRows int, innerH
 	}
 }
 
-// buildOverflowResult handles page-break support by splitting at row boundaries.
+// buildOverflowResult handles page-break support by splitting at row
+// boundaries. It reports false when the grid is to be placed whole instead,
+// overflowing the area.
 func (g *Grid) buildOverflowResult(cells []cssGridCell, cellPlans []LayoutPlan,
 	colX, colWidths []float64, rowY, rowHeights []float64,
-	numRows, numCols int, area LayoutArea, maxContentH float64) LayoutPlan {
+	numRows, numCols int, area LayoutArea, maxContentH float64) (LayoutPlan, bool) {
 
-	// Find the last row that fits completely within maxContentH.
+	// A page can break after row r only where no item spans across that
+	// boundary: an item on both sides of it would be in neither the rows
+	// placed here nor the rows carried to the next page, and be drawn on
+	// no page at all.
+	breakable := func(r int) bool {
+		for _, cell := range cells {
+			if cell.rowStart <= r && r < cell.rowEnd-1 {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Find the last breakable row that fits completely within maxContentH.
 	lastFitRow := -1
 	for r := 0; r < numRows; r++ {
-		rowBottom := rowY[r] + rowHeights[r]
-		if rowBottom <= maxContentH+0.01 {
-			lastFitRow = r
-		} else {
+		if rowY[r]+rowHeights[r] > maxContentH+0.01 {
 			break
+		}
+		if breakable(r) {
+			lastFitRow = r
 		}
 	}
 
-	// If not even the first row fits and there's nothing before it, force it.
 	if lastFitRow < 0 {
-		// Force first row: return everything as full (same as flex behavior).
-		allChildren := g.positionCells(cells, cellPlans, colX, colWidths, rowY, rowHeights)
-		totalH := rowY[0] + rowHeights[0] + g.padding.Bottom
-		consumed := g.spaceBefore + totalH + g.spaceAfter
-		containerBlock := g.makeContainerBlock(allChildren, totalH, area.Width)
-		return LayoutPlan{Status: LayoutFull, Consumed: consumed, Blocks: []PlacedBlock{containerBlock}}
+		// A grid whose set height fits the area overflows it only by its
+		// margins - a flex container that stretches or grows it plans it
+		// at the very height it gives it - and moving it to another page
+		// gains nothing: it is placed whole.
+		if g.heightUnit != nil && g.heightUnit.Resolve(area.Height) <= area.Height+0.01 {
+			return LayoutPlan{}, false
+		}
+		// Not even the first rows fit. Below the top of a page, place
+		// nothing, so the renderer moves the grid to a fresh page, as every
+		// other element does. Placing it here anyway drew it below the
+		// bottom of the page, and the elements after it went on below that,
+		// each drawn on no page.
+		if !area.AtFragmentTop {
+			return LayoutPlan{Status: LayoutNothing}, true
+		}
+		// At the top of a page the next page has no more room: place the
+		// first rows that can stand alone, overflowing, and carry the rest.
+		for r := 0; r < numRows-1; r++ {
+			if breakable(r) {
+				lastFitRow = r
+				break
+			}
+		}
+		if lastFitRow < 0 {
+			return LayoutPlan{}, false // no boundary can be broken
+		}
 	}
 
 	// Collect blocks for fitted rows only.
@@ -798,10 +834,10 @@ func (g *Grid) buildOverflowResult(cells []cssGridCell, cellPlans []LayoutPlan,
 	}
 
 	if len(overflowGrid.children) == 0 {
-		return LayoutPlan{Status: LayoutFull, Consumed: consumed, Blocks: []PlacedBlock{containerBlock}}
+		return LayoutPlan{Status: LayoutFull, Consumed: consumed, Blocks: []PlacedBlock{containerBlock}}, true
 	}
 
-	return LayoutPlan{Status: LayoutPartial, Consumed: consumed, Blocks: []PlacedBlock{containerBlock}, Overflow: overflowGrid}
+	return LayoutPlan{Status: LayoutPartial, Consumed: consumed, Blocks: []PlacedBlock{containerBlock}, Overflow: overflowGrid}, true
 }
 
 // resolveColumnWidths converts track definitions to absolute widths.
