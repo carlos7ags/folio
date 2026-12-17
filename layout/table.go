@@ -29,6 +29,25 @@ type Border struct {
 	Width float64     // line width in points (0 = no border)
 	Color Color       // stroke color
 	Style BorderStyle // line style (default: solid)
+	// Transparent marks a border whose color is fully transparent (CSS
+	// transparent, or a color with zero alpha): it keeps its width in
+	// layout and in border-collapse conflict resolution, and paints
+	// nothing.
+	Transparent bool
+}
+
+// painted returns b as it is drawn: no border when b is transparent.
+func (b Border) painted() Border {
+	if b.Transparent {
+		return Border{}
+	}
+	return b
+}
+
+// painted returns the borders as they are drawn: a transparent side is
+// drawn as no border, and the other sides are unchanged.
+func (b CellBorders) painted() CellBorders {
+	return CellBorders{Top: b.Top.painted(), Right: b.Right.painted(), Bottom: b.Bottom.painted(), Left: b.Left.painted()}
 }
 
 // CellBorders holds the four borders of a cell or container.
@@ -309,6 +328,25 @@ type Row struct {
 	cells    []*Cell
 	isHeader bool
 	isFooter bool
+
+	keepWithPrevious bool // CSS break-before: avoid
+	keepWithNext     bool // CSS break-after: avoid
+}
+
+// SetKeepWithPrevious keeps the row on the same page as the body row before
+// it (CSS break-before: avoid), unless the rows kept together cannot fit on
+// one page. It has no effect on header and footer rows.
+func (r *Row) SetKeepWithPrevious(v bool) *Row {
+	r.keepWithPrevious = v
+	return r
+}
+
+// SetKeepWithNext keeps the row on the same page as the body row after it
+// (CSS break-after: avoid), unless the rows kept together cannot fit on
+// one page. It has no effect on header and footer rows.
+func (r *Row) SetKeepWithNext(v bool) *Row {
+	r.keepWithNext = v
+	return r
 }
 
 // AddCell adds a cell with text using a standard font.
@@ -918,6 +956,9 @@ type gridRow struct {
 	height   float64
 	isHeader bool
 	isFooter bool
+
+	keepWithPrevious bool
+	keepWithNext     bool
 }
 
 // buildGrid converts the builder rows into a flat grid with computed sizes.
@@ -966,7 +1007,7 @@ func (t *Table) buildGridUpTo(colWidths []float64, limit float64) (grid []gridRo
 // index gIdx, and advances colOccupied past it.
 func (t *Table) buildGridRow(row *Row, rIdx, gIdx int, colWidths []float64, colOccupied []int) gridRow {
 	nCols := len(colWidths)
-	gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter}
+	gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter, keepWithPrevious: row.keepWithPrevious, keepWithNext: row.keepWithNext}
 	cellIdx := 0
 	col := 0
 
@@ -1128,6 +1169,39 @@ func spanGroupStarts(grid []gridRow) []int {
 	return starts
 }
 
+// keepGroupStarts returns, for each grid row, the index of the first row of
+// the group it must share a page with: its rowspan group (spanStarts),
+// joined with the body rows before or after it that a break-before: avoid
+// or break-after: avoid binds it to. Header and footer rows are never
+// joined.
+func keepGroupStarts(grid []gridRow, spanStarts []int) []int {
+	starts := make([]int, len(grid))
+	for i := range grid {
+		starts[i] = i
+		if i == 0 {
+			continue
+		}
+		prev, cur := grid[i-1], grid[i]
+		body := !prev.isHeader && !prev.isFooter && !cur.isHeader && !cur.isFooter
+		if spanStarts[i] != i || (body && (prev.keepWithNext || cur.keepWithPrevious)) {
+			starts[i] = starts[i-1]
+		}
+	}
+	return starts
+}
+
+// groupExtent returns the height of the group led by row i in starts,
+// counting the spacing between its rows, and the index after its last row.
+func groupExtent(grid []gridRow, starts []int, i int, sv float64) (height float64, end int) {
+	height = grid[i].height
+	end = i + 1
+	for end < len(grid) && starts[end] == i {
+		height += sv + grid[end].height
+		end++
+	}
+	return height, end
+}
+
 // cellContentHeight computes the height needed for a cell's content.
 // For Element cells, it also caches the laid-out lines in gc.
 func (t *Table) cellContentHeight(gc *gridCell) float64 {
@@ -1240,7 +1314,11 @@ func (t *Table) planGrid(area LayoutArea, colWidths []float64, grid []gridRow, t
 
 	// groupStarts[i] is the first row of the rowspan group containing row
 	// i; a split must never land strictly inside a group (issue #362).
+	// keepStarts widens those groups by the rows break-before/after:
+	// avoid bind together; a split lands inside one only when it cannot
+	// fit on a page.
 	groupStarts := spanGroupStarts(grid)
+	keepStarts := keepGroupStarts(grid, groupStarts)
 
 	// Identify header rows (at start) and footer rows (at end).
 	var headerHeight float64
@@ -1284,6 +1362,10 @@ func (t *Table) planGrid(area LayoutArea, colWidths []float64, grid []gridRow, t
 	// this page actually shows (see drawTableRowDirect's capRows param).
 	oversizeGroupEnd := -1
 	oversizeGroupLeader := -1
+	// keepOversizeEnd is the (exclusive) end of a keep group that cannot
+	// fit on a fresh page. Inside it, rows are kept only by their rowspan
+	// groups, checked below as when no row avoids a break.
+	keepOversizeEnd := -1
 
 	for i, gr := range grid {
 		// Skip footer rows in the main loop; they'll be appended at the end.
@@ -1304,31 +1386,23 @@ func (t *Table) planGrid(area LayoutArea, colWidths []float64, grid []gridRow, t
 			reserveH = footerHeight
 		}
 
-		// Check if this row's span group fits (reserve space for footer if
+		// Check if this row's keep group fits (reserve space for footer if
 		// splitting). A row that isn't its group's leader never triggers a
 		// split — the group's space was reserved when the leader was
-		// checked. For a span-free row the group is just the row itself,
-		// so this reduces to the plain per-row check.
-		if groupStarts[i] == i {
-			groupH := gr.height
-			groupEnd := i + 1
-			for k := i + 1; k < len(grid) && groupStarts[k] == i; k++ {
-				groupH += sv + grid[k].height
-				groupEnd = k + 1
-			}
+		// checked. For a row that is kept with no other, the group is just
+		// the row itself, so this reduces to the plain per-row check.
+		if keepStarts[i] == i && i >= keepOversizeEnd {
+			groupH, groupEnd := groupExtent(grid, keepStarts, i, sv)
+			_, spanEnd := groupExtent(grid, groupStarts, i, sv)
 			groupOverflows := curY+groupH+reserveH > area.Height && area.Height > 0
-			if groupOverflows && i == headerRowCount && groupEnd > i+1 {
-				// The group's leader is the first body row of this
-				// layout pass — i.e. this pass is starting fresh — and
-				// the multi-row group still doesn't fit. It can never fit
-				// on any page; fall back to per-row splitting inside it
-				// rather than overflowing every page forever (issue:
-				// rowspan group taller than a page). Restricted to genuine
-				// multi-row groups: for a span-free first body row this
-				// path would render the leader unconditionally, which is
-				// exactly the header-stranding the branch below prevents.
-				oversizeGroupEnd = groupEnd
-				oversizeGroupLeader = i
+			// A group bound only by rowspans that does not fit as the
+			// first body row of this pass is split as before (see below).
+			// A group bound by break avoidance is split only at the top
+			// of a page, where moving it would gain it no room; elsewhere
+			// the table moves to the next page.
+			onlySpans := groupEnd == spanEnd
+			if groupOverflows && i == headerRowCount && groupEnd > i+1 && (onlySpans || area.AtFragmentTop) {
+				keepOversizeEnd = groupEnd
 			} else if groupOverflows && i >= headerRowCount {
 				// Fit-check body rows including the FIRST one
 				// (i == headerRowCount): header rows are always placed
@@ -1339,6 +1413,29 @@ func (t *Table) planGrid(area LayoutArea, colWidths []float64, grid []gridRow, t
 				// header-stranding guard after the loop defers the whole
 				// table to the next page. Header rows themselves
 				// (i < headerRowCount) never trigger a split.
+				splitIdx = i
+				break
+			}
+		}
+
+		// Inside a keep group too tall for a page, check each rowspan
+		// group on its own.
+		if i < keepOversizeEnd && groupStarts[i] == i {
+			groupH, groupEnd := groupExtent(grid, groupStarts, i, sv)
+			groupOverflows := curY+groupH+reserveH > area.Height && area.Height > 0
+			if groupOverflows && i == headerRowCount && groupEnd > i+1 {
+				// The group's leader is the first body row of this
+				// layout pass — i.e. this pass is starting fresh — and
+				// the multi-row group still doesn't fit. It can never fit
+				// on any page; fall back to per-row splitting inside it
+				// rather than overflowing every page forever (issue:
+				// rowspan group taller than a page). Restricted to genuine
+				// multi-row groups: for a span-free first body row this
+				// path would render the leader unconditionally, which is
+				// exactly the header-stranding the branch above prevents.
+				oversizeGroupEnd = groupEnd
+				oversizeGroupLeader = i
+			} else if groupOverflows && i >= headerRowCount {
 				splitIdx = i
 				break
 			}
@@ -1535,7 +1632,7 @@ func buildOwnership(grid []gridRow, nCols int) [][]*gridCell {
 // spanning cell's own content across the split is a follow-up.
 func buildContinuationRow(grid []gridRow, nCols int, splitIdx int, orig *Row) *Row {
 	owner := buildOwnership(grid, nCols)
-	newRow := &Row{isHeader: orig.isHeader, isFooter: orig.isFooter}
+	newRow := &Row{isHeader: orig.isHeader, isFooter: orig.isFooter, keepWithPrevious: orig.keepWithPrevious, keepWithNext: orig.keepWithNext}
 	origIdx := 0
 	for col := 0; col < nCols; {
 		if gc := owner[splitIdx][col]; gc != nil && gc.row < splitIdx {
@@ -1724,6 +1821,7 @@ func resolveBorders(grid []gridRow, nCols int) {
 
 // drawCellBorders draws the four borders of a cell.
 func drawCellBorders(stream *content.Stream, borders CellBorders, x, y, w, h float64) {
+	borders = borders.painted()
 	// Top border: from top-left to top-right
 	drawStyledBorder(stream, borders.Top, x, y+h, x+w, y+h)
 	// Bottom border: from bottom-left to bottom-right
@@ -1738,6 +1836,7 @@ func drawCellBorders(stream *content.Stream, borders CellBorders, x, y, w, h flo
 // box's edge, as wide as the border, so it paints over neither the box's
 // neighbors nor its content (which the border insets keep clear of it).
 func drawCellBordersInside(stream *content.Stream, borders CellBorders, x, y, w, h float64) {
+	borders = borders.painted()
 	top, bottom := y+h-borderWidth(borders.Top)/2, y+borderWidth(borders.Bottom)/2
 	left, right := x+borderWidth(borders.Left)/2, x+w-borderWidth(borders.Right)/2
 	drawStyledBorder(stream, borders.Top, x, top, x+w, top)
@@ -1838,6 +1937,7 @@ func drawBackgroundRounded(ctx DrawContext, bg Color, x, y, w, h float64, r [4]f
 // When borders differ, each side is drawn individually with corner arcs
 // at endpoints where the radius is non-zero.
 func drawCellBordersRounded(stream *content.Stream, borders CellBorders, x, y, w, h float64, r [4]float64) {
+	borders = borders.painted()
 	// Fast path: all borders identical → single rounded rect stroke.
 	if borders.Top.Width > 0 && borders.Top == borders.Right &&
 		borders.Top == borders.Bottom && borders.Top == borders.Left {
@@ -1947,7 +2047,7 @@ func drawCellBordersRounded(stream *content.Stream, borders CellBorders, x, y, w
 
 // drawStyledBorder draws a single border line with the appropriate style.
 func drawStyledBorder(stream *content.Stream, b Border, x1, y1, x2, y2 float64) {
-	if b.Width <= 0 || b.Style == BorderNone || b.Style == BorderHidden {
+	if b.Transparent || b.Width <= 0 || b.Style == BorderNone || b.Style == BorderHidden {
 		return
 	}
 

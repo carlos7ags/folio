@@ -108,7 +108,13 @@ func (p *Paragraph) PlanLayout(area LayoutArea) LayoutPlan {
 
 	if len(measured) == 0 {
 		consumed := p.spaceBefore + p.spaceAfter
-		return LayoutPlan{Status: LayoutFull, Consumed: consumed}
+		plan := LayoutPlan{Status: LayoutFull, Consumed: consumed}
+		if len(p.stringSets) > 0 {
+			// An empty paragraph still sets its named strings at the
+			// point of the flow where it sits.
+			plan.Blocks = []PlacedBlock{{Y: p.spaceBefore, Width: area.Width, StringSets: p.stringSets}}
+		}
+		return plan
 	}
 
 	lineHeight := resolveLineHeight(p.leading, maxFontSize, p.runs)
@@ -436,6 +442,7 @@ func wordToRun(w Word) TextRun {
 		LinkDest:        w.LinkDest,
 		TextShadow:      w.TextShadow,
 		BackgroundColor: w.BackgroundColor,
+		Hidden:          w.Hidden,
 		InlineElement:   w.InlineBlock,
 	}
 }
@@ -496,7 +503,7 @@ func (p *Paragraph) cloneWithWords(words []Word) *Paragraph {
 				w.Decoration == cur.Decoration && w.BaselineShift == cur.BaselineShift &&
 				w.LetterSpacing == cur.LetterSpacing && w.WordSpacing == cur.WordSpacing &&
 				w.LinkURI == cur.LinkURI && w.LinkDest == cur.LinkDest &&
-				w.BackgroundColor == cur.BackgroundColor
+				w.BackgroundColor == cur.BackgroundColor && w.Hidden == cur.Hidden
 
 			// When two consecutive words both carry HyphenatedBoundary,
 			// they represent the prefix (ending with "-") and suffix of a

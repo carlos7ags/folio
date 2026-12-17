@@ -164,6 +164,11 @@ type TextRun struct {
 	// inline-block word during paragraph layout.
 	InlineElement Element
 
+	// Hidden marks text that takes its space in layout and draws nothing:
+	// no text-showing operator, decoration, highlight or shadow (CSS
+	// visibility: hidden). An InlineElement is not affected.
+	Hidden bool
+
 	// IsLineBreak marks this run as a forced line break (from <br>).
 	// When set, Text, Font, and other text fields are ignored. The run
 	// is consumed by splitRunsAtBr to split a paragraph at the break
@@ -366,6 +371,10 @@ type Word struct {
 	// BackgroundColor, if non-nil, draws a filled highlight rectangle
 	// behind this word before rendering the text.
 	BackgroundColor *Color
+
+	// Hidden words take their width in the line and draw nothing (see
+	// TextRun.Hidden).
+	Hidden bool
 
 	// InlineBlock fields: when set, this Word represents an inline-block
 	// element (e.g., a Div) that flows within a paragraph like a "big word".

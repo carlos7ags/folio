@@ -485,7 +485,12 @@ func (p *Paragraph) measureWords(maxWidth float64) ([]Word, float64) {
 				LinkDest:        run.LinkDest,
 				TextShadow:      run.TextShadow,
 				BackgroundColor: run.BackgroundColor,
+				Hidden:          run.Hidden,
 				LineBreak:       nextLineBreak,
+			}
+			if run.Hidden {
+				// Hidden text is not clickable either.
+				word.LinkURI, word.LinkDest = "", ""
 			}
 			if subs := splitMixedBidiWord(word); subs != nil {
 				for si, sub := range subs {

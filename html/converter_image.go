@@ -136,13 +136,7 @@ func (c *converter) convertSVG(n *html.Node, style computedStyle) []layout.Eleme
 // altTextFallback returns a paragraph with alt text when an image can't be loaded.
 func (c *converter) altTextFallback(alt string, style computedStyle) []layout.Element {
 	stdFont, embFont := c.resolveFontPair(style)
-	var p *layout.Paragraph
-	if embFont != nil {
-		p = layout.NewParagraphEmbedded(alt, embFont, style.FontSize)
-	} else {
-		p = layout.NewParagraph(alt, stdFont, style.FontSize)
-	}
-	return []layout.Element{p}
+	return []layout.Element{plainParagraph(alt, stdFont, embFont, style)}
 }
 
 // decodeDataURI parses a data: URI and returns the image.

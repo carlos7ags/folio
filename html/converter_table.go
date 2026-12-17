@@ -69,7 +69,7 @@ func (c *converter) convertTable(n *html.Node, style computedStyle) []layout.Ele
 			text := collectText(child)
 			if text != "" {
 				f := resolveFont(captionStyle)
-				p := layout.NewParagraph(text, f, captionStyle.FontSize)
+				p := plainParagraph(text, f, nil, captionStyle)
 				// The UA default for <caption> is center. A declaration
 				// on the caption itself outranks it, but an alignment
 				// merely inherited from an ancestor does not — so test
@@ -192,6 +192,7 @@ func (c *converter) convertCSSTable(n *html.Node, style computedStyle) []layout.
 		case "table-row":
 			anonRow = nil
 			row := tbl.AddRow()
+			applyRowBreaks(row, childStyle)
 			for cell := child.FirstChild; cell != nil; cell = cell.NextSibling {
 				if cell.Type != html.ElementNode {
 					continue
@@ -353,6 +354,13 @@ func (c *converter) convertTableFooterRows(n *html.Node, tbl *layout.Table, styl
 	}
 }
 
+// applyRowBreaks keeps row with the row before or after it for
+// break-before: avoid and break-after: avoid on the row.
+func applyRowBreaks(row *layout.Row, style computedStyle) {
+	row.SetKeepWithPrevious(style.PageBreakBefore == "avoid")
+	row.SetKeepWithNext(style.PageBreakAfter == "avoid")
+}
+
 // convertTableRow processes a single <tr> and its <td>/<th> cells.
 func (c *converter) convertTableRow(n *html.Node, tbl *layout.Table, parentStyle computedStyle, borderWidth float64, isHeader bool) {
 	kind := "body"
@@ -375,6 +383,7 @@ func (c *converter) convertTableRowKind(n *html.Node, tbl *layout.Table, parentS
 	}
 
 	rowStyle := c.computeElementStyle(n, parentStyle)
+	applyRowBreaks(row, rowStyle)
 
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
 		if child.Type != html.ElementNode {

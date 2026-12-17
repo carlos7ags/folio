@@ -150,7 +150,45 @@ func (c *converter) computeElementStyle(n *html.Node, parent computedStyle) comp
 		}
 	}
 
+	style.settlePaint()
 	return style
+}
+
+// settlePaint applies, once the cascade is complete, the declarations that
+// make a box or a line paint nothing while it keeps its place in layout:
+// a fully transparent outline, column rule or text decoration, and
+// visibility: hidden, under which the box paints no background, shadow,
+// outline or border. Text is hidden run by run (see isHidden), so a
+// descendant that sets visibility: visible is still drawn.
+func (s *computedStyle) settlePaint() {
+	if s.OutlineTransparent {
+		s.OutlineWidth = 0
+	}
+	if s.ColumnRuleTransparent {
+		s.ColumnRuleWidth = 0
+	}
+	if s.TextDecorationTransparent {
+		s.TextDecoration = layout.DecorationNone
+	}
+	if !s.isHidden() {
+		return
+	}
+	s.BackgroundColor = nil
+	s.BackgroundImage = ""
+	s.BoxShadows = nil
+	s.OutlineWidth = 0
+	s.ColumnRuleWidth = 0
+	s.BorderTopTransparent = true
+	s.BorderRightTransparent = true
+	s.BorderBottomTransparent = true
+	s.BorderLeftTransparent = true
+}
+
+// isHidden reports whether the element is visibility: hidden (or
+// collapse, which outside a table is the same): it takes its space in
+// layout and draws nothing.
+func (s *computedStyle) isHidden() bool {
+	return s.Visibility == "hidden" || s.Visibility == "collapse"
 }
 
 // applyTagDefaults sets browser-like defaults for known HTML elements.
@@ -384,6 +422,7 @@ func (c *converter) generatePseudoElement(text string, style computedStyle) layo
 		WordSpacing:     style.WordSpacing,
 		BaselineShift:   baselineShiftFromStyle(style),
 		TextShadow:      textShadowFromStyle(style),
+		Hidden:          style.isHidden(),
 	}
 	p := layout.NewStyledParagraph(run)
 	p.SetAlign(resolveTextAlign(style))

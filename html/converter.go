@@ -706,6 +706,11 @@ func ConvertWithContext(ctx context.Context, htmlStr string, opts *Options) ([]l
 }
 
 type converter struct {
+	// breakBeforeAvoid reports that the element convertElement last
+	// returned from has break-before: avoid, for its parent to keep the
+	// box before it with it.
+	breakBeforeAvoid bool
+
 	opts           Options
 	logger         *slog.Logger
 	rootFontSize   float64

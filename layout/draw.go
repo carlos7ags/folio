@@ -76,7 +76,7 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 				continue
 			}
 
-			if word.BackgroundColor != nil {
+			if word.BackgroundColor != nil && !word.drawsNothing() {
 				// Compute the highlight rectangle covering the word using
 				// actual font metrics (ascent/descent from PDF spec Appendix D).
 				var ascent, descent float64
@@ -146,6 +146,16 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 		if word.InlineBlock != nil {
 			if i < len(words)-1 {
 				curX += word.InlineWidth + word.SpaceAfter
+			}
+			continue
+		}
+		if word.drawsNothing() {
+			if i < len(words)-1 {
+				if align == AlignJustify && !isLast {
+					curX += word.Width + extraSpace
+				} else {
+					curX += word.Width + word.SpaceAfter
+				}
 			}
 			continue
 		}
@@ -231,7 +241,7 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 				if word.DecorationColor != nil && next.DecorationColor != nil {
 					sameColor = *word.DecorationColor == *next.DecorationColor
 				}
-				if sharedDecoration != 0 && sameLink && sameColor {
+				if sharedDecoration != 0 && sameLink && sameColor && !next.drawsNothing() {
 					// Draw the per-word portion (full decoration set) at
 					// natural width first, then draw the shared subset
 					// extended through the trailing space.
@@ -247,6 +257,13 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 
 		curX += advance
 	}
+}
+
+// drawsNothing reports whether word takes its width in the line and draws
+// nothing: it is hidden, or its font size is zero, at which no glyph has
+// any extent.
+func (w Word) drawsNothing() bool {
+	return w.InlineBlock == nil && (w.Hidden || w.FontSize <= 0)
 }
 
 // drawWordStandard emits a standard-font word with optional TJ kerning.
@@ -987,6 +1004,7 @@ func drawOutline(ctx DrawContext, width float64, style string, color Color, offs
 // indexed [TL, TR, BR, BL]. Falls back to straight borders when border styles
 // differ per side.
 func drawRoundedBorders(stream *content.Stream, borders CellBorders, x, y, w, h float64, rx, ry [4]float64) {
+	borders = borders.painted()
 	// If all borders are the same, draw a single rounded rect stroke.
 	if borders.Top.Width > 0 && borders.Top == borders.Right &&
 		borders.Top == borders.Bottom && borders.Top == borders.Left {

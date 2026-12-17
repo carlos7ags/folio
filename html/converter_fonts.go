@@ -370,5 +370,6 @@ func (c *converter) makeTextRun(text string, std *font.Standard, emb *font.Embed
 		TextShadow:      textShadowFromStyle(style),
 		BackgroundColor: style.BackgroundColor,
 		NoWrap:          whiteSpaceNoWrap(style.WhiteSpace),
+		Hidden:          style.isHidden(),
 	}
 }

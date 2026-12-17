@@ -57,7 +57,7 @@ func NewHeading(text string, level HeadingLevel) *Heading {
 // NewHeadingWithFont creates a heading with a specific standard font.
 func NewHeadingWithFont(text string, level HeadingLevel, f *font.Standard, fontSize float64) *Heading {
 	return &Heading{
-		para:  NewParagraph(text, f, fontSize),
+		para:  NewStyledParagraph(NewRun(text, f, fontSize)),
 		level: level,
 	}
 }

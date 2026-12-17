@@ -79,6 +79,10 @@ type listItem struct {
 	// including ListNone — and an empty markerText suppresses the marker.
 	markerText string
 	markerSet  bool
+
+	// markerHidden keeps the marker's place and draws nothing (CSS
+	// visibility: hidden on the item).
+	markerHidden bool
 }
 
 // listLayoutRef carries list-specific rendering info on a Line.
@@ -292,6 +296,17 @@ func (l *List) SetLastItemMarker(text string) *List {
 	return l
 }
 
+// SetLastItemMarkerHidden makes the marker of the most recently appended
+// item take its place and draw nothing (CSS visibility: hidden on the
+// item). It is a no-op when the list has no items.
+func (l *List) SetLastItemMarkerHidden() *List {
+	if len(l.items) == 0 {
+		return l
+	}
+	l.items[len(l.items)-1].markerHidden = true
+	return l
+}
+
 // Layout implements Element. Each item is rendered as a paragraph
 // with a bullet or number prefix, indented from the left margin.
 func (l *List) Layout(maxWidth float64) []Line {
@@ -462,9 +477,9 @@ func (l *List) itemParagraph(item listItem) *Paragraph {
 	case len(item.runs) > 0:
 		p = NewStyledParagraph(item.runs...)
 	case l.embedded != nil:
-		p = NewParagraphEmbedded(item.text, l.embedded, l.fontSize)
+		p = NewStyledParagraph(NewRunEmbedded(item.text, l.embedded, l.fontSize))
 	default:
-		p = NewParagraph(item.text, l.font, l.fontSize)
+		p = NewStyledParagraph(NewRun(item.text, l.font, l.fontSize))
 	}
 	if l.itemNoWrap(item) {
 		p.SetNoWrap(true)
@@ -570,15 +585,15 @@ func (l *List) markerParagraph(index int) *Paragraph {
 	if l.markerFont != nil || l.markerEmbedded != nil {
 		stdFont, embFont = l.markerFont, l.markerEmbedded
 	}
-	var markerPara *Paragraph
+	run := NewRun(marker, stdFont, markerSize)
 	if embFont != nil {
-		markerPara = NewParagraphEmbedded(marker, embFont, markerSize)
-	} else {
-		markerPara = NewParagraph(marker, stdFont, markerSize)
+		run = NewRunEmbedded(marker, embFont, markerSize)
 	}
 	if l.markerColor != nil {
-		markerPara.runs[0].Color = *l.markerColor
+		run.Color = *l.markerColor
 	}
+	run.Hidden = l.items[index].markerHidden
+	markerPara := NewStyledParagraph(run)
 	markerPara.SetLeading(l.leading)
 	return markerPara
 }

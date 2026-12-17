@@ -199,7 +199,10 @@ var cssProperties = []cssProperty{
 		Name: "text-decoration-color", Category: "Typography",
 		Values: []string{"<color>"},
 		Apply: func(s *computedStyle, value string) {
-			if c, ok := parseColor(value); ok {
+			if isTransparentColor(value) {
+				s.TextDecorationTransparent = true
+			} else if c, ok := parseColor(value); ok {
+				s.TextDecorationTransparent = false
 				s.TextDecorationColor = &c
 			}
 		},
@@ -478,6 +481,7 @@ var cssProperties = []cssProperty{
 	{
 		Name: "visibility", Category: "Layout",
 		Values: []string{"visible", "hidden", "collapse"},
+		Notes:  "hidden (and collapse) keeps the box's space and draws nothing of it: no text, so it is not extractable, and no border, background, outline, marker or image. A descendant with visibility: visible is drawn.",
 		Apply: func(s *computedStyle, value string) {
 			v := strings.TrimSpace(strings.ToLower(value))
 			if v == "visible" || v == "hidden" || v == "collapse" {
@@ -613,6 +617,7 @@ var cssProperties = []cssProperty{
 	{
 		Name: "page-break-before", Aliases: []string{"break-before"}, Category: "Pagination",
 		Values: []string{"always", "page", "avoid", "avoid-page", "auto"},
+		Notes:  "avoid keeps a block with the block before it, and a table row with the body row before it, unless they cannot fit on one page.",
 		Apply: func(s *computedStyle, value string) {
 			v := strings.TrimSpace(strings.ToLower(value))
 			switch v {
@@ -628,6 +633,7 @@ var cssProperties = []cssProperty{
 	{
 		Name: "page-break-after", Aliases: []string{"break-after"}, Category: "Pagination",
 		Values: []string{"always", "page", "avoid", "avoid-page", "auto"},
+		Notes:  "avoid keeps a block with the block after it, and a table row with the body row after it, unless they cannot fit on one page.",
 		Apply: func(s *computedStyle, value string) {
 			v := strings.TrimSpace(strings.ToLower(value))
 			switch v {
@@ -761,7 +767,10 @@ var cssProperties = []cssProperty{
 		Name: "outline-color", Category: "Effects",
 		Values: []string{"<color>"},
 		Apply: func(s *computedStyle, value string) {
-			if c, ok := parseColor(value); ok {
+			if isTransparentColor(value) {
+				s.OutlineTransparent = true
+			} else if c, ok := parseColor(value); ok {
+				s.OutlineTransparent = false
 				s.OutlineColor = c
 			}
 		},
@@ -834,7 +843,7 @@ var cssProperties = []cssProperty{
 	{
 		Name: "string-set", Category: "PDF",
 		Values: []string{"<identifier> <content-list>"},
-		Notes:  "Used by @page margin boxes for running headers/footers.",
+		Notes:  "Used by @page margin boxes for running headers/footers. Also set by an element with display: none (CSS GCPM 3 §1.1.1.1), which leaves no trace on the page.",
 		Apply: func(s *computedStyle, value string) {
 			parts := strings.Fields(strings.TrimSpace(value))
 			if len(parts) >= 2 {
@@ -1081,7 +1090,10 @@ var cssProperties = []cssProperty{
 		Name: "column-rule-color", Category: "MultiColumn",
 		Values: []string{"<color>"},
 		Apply: func(s *computedStyle, value string) {
-			if c, ok := parseColor(value); ok {
+			if isTransparentColor(value) {
+				s.ColumnRuleTransparent = true
+			} else if c, ok := parseColor(value); ok {
+				s.ColumnRuleTransparent = false
 				s.ColumnRuleColor = c
 			}
 		},
@@ -1232,6 +1244,11 @@ var cssProperties = []cssProperty{
 			s.BorderRightColor = clr
 			s.BorderBottomColor = clr
 			s.BorderLeftColor = clr
+			clear := hasTransparentColor(value)
+			s.BorderTopTransparent = clear
+			s.BorderRightTransparent = clear
+			s.BorderBottomTransparent = clear
+			s.BorderLeftTransparent = clear
 		},
 	},
 	{
@@ -1249,12 +1266,21 @@ var cssProperties = []cssProperty{
 		Name: "border-color", Category: "Borders",
 		Values: []string{"<color>"},
 		Apply: func(s *computedStyle, value string) {
-			if c, ok := parseColor(value); ok {
+			clear := isTransparentColor(value)
+			c, ok := parseColor(value)
+			if !clear && !ok {
+				return
+			}
+			if ok {
 				s.BorderTopColor = c
 				s.BorderRightColor = c
 				s.BorderBottomColor = c
 				s.BorderLeftColor = c
 			}
+			s.BorderTopTransparent = clear
+			s.BorderRightTransparent = clear
+			s.BorderBottomTransparent = clear
+			s.BorderLeftTransparent = clear
 		},
 	},
 	{
@@ -1276,6 +1302,7 @@ var cssProperties = []cssProperty{
 			s.BorderTopWidth = w
 			s.BorderTopStyle = st
 			s.BorderTopColor = clr
+			s.BorderTopTransparent = hasTransparentColor(value)
 		},
 	},
 	{
@@ -1286,6 +1313,7 @@ var cssProperties = []cssProperty{
 			s.BorderRightWidth = w
 			s.BorderRightStyle = st
 			s.BorderRightColor = clr
+			s.BorderRightTransparent = hasTransparentColor(value)
 		},
 	},
 	{
@@ -1296,6 +1324,7 @@ var cssProperties = []cssProperty{
 			s.BorderBottomWidth = w
 			s.BorderBottomStyle = st
 			s.BorderBottomColor = clr
+			s.BorderBottomTransparent = hasTransparentColor(value)
 		},
 	},
 	{
@@ -1306,6 +1335,7 @@ var cssProperties = []cssProperty{
 			s.BorderLeftWidth = w
 			s.BorderLeftStyle = st
 			s.BorderLeftColor = clr
+			s.BorderLeftTransparent = hasTransparentColor(value)
 		},
 	},
 	{
@@ -1507,6 +1537,7 @@ var cssProperties = []cssProperty{
 			s.OutlineWidth = w
 			s.OutlineStyle = st
 			s.OutlineColor = clr
+			s.OutlineTransparent = hasTransparentColor(value)
 		},
 	},
 	{
@@ -1528,6 +1559,7 @@ var cssProperties = []cssProperty{
 		Values: []string{"<line-width> <line-style> <color>"},
 		Apply: func(s *computedStyle, value string) {
 			s.ColumnRuleWidth, s.ColumnRuleStyle, s.ColumnRuleColor = parseColumnRule(value, s.FontSize)
+			s.ColumnRuleTransparent = hasTransparentColor(value)
 		},
 	},
 }

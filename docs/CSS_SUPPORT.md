@@ -192,7 +192,7 @@ also takes effect on flex containers as the gap between items.
 | `position` | — | `static`, `relative`, `absolute`, `fixed` | — |
 | `right` | — | `<length>`, `<percentage>`, `auto` | — |
 | `top` | — | `<length>`, `<percentage>`, `auto` | — |
-| `visibility` | — | `visible`, `hidden`, `collapse` | — |
+| `visibility` | — | `visible`, `hidden`, `collapse` | hidden (and collapse) keeps the box's space and draws nothing of it: no text, so it is not extractable, and no border, background, outline, marker or image. A descendant with visibility: visible is drawn. |
 | `z-index` | — | `<integer>`, `auto` | — |
 
 ## Flexbox
@@ -258,8 +258,8 @@ also takes effect on flex containers as the gap between items.
 | Property | Aliases | Accepted values | Notes |
 |---|---|---|---|
 | `orphans` | — | `<integer>` | — |
-| `page-break-after` | `break-after` | `always`, `page`, `avoid`, `avoid-page`, `auto` | — |
-| `page-break-before` | `break-before` | `always`, `page`, `avoid`, `avoid-page`, `auto` | — |
+| `page-break-after` | `break-after` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block after it, and a table row with the body row after it, unless they cannot fit on one page. |
+| `page-break-before` | `break-before` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block before it, and a table row with the body row before it, unless they cannot fit on one page. |
 | `page-break-inside` | `break-inside` | `avoid`, `avoid-page`, `auto` | — |
 | `widows` | — | `<integer>` | — |
 
@@ -296,7 +296,7 @@ also takes effect on flex containers as the gap between items.
 | `bookmark-state` | — | `open`, `closed` | — |
 | `counter-increment` | — | `<identifier> [<integer>]+` | — |
 | `counter-reset` | — | `<identifier> [<integer>]+` | — |
-| `string-set` | — | `<identifier> <content-list>` | Used by @page margin boxes for running headers/footers. |
+| `string-set` | — | `<identifier> <content-list>` | Used by @page margin boxes for running headers/footers. Also set by an element with display: none (CSS GCPM 3 §1.1.1.1), which leaves no trace on the page. |
 
 ## Selectors
 

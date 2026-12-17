@@ -83,7 +83,15 @@ func (c *converter) walkChildren(n *html.Node, parentStyle computedStyle) []layo
 			continue
 		}
 		flushInline()
-		for _, e := range c.convertNode(child, parentStyle) {
+		c.breakBeforeAvoid = false
+		converted := c.convertNode(child, parentStyle)
+		if c.breakBeforeAvoid {
+			// break-before: avoid on the child is break-after: avoid on
+			// the box before it.
+			elems = keepLastWithNext(elems)
+			c.breakBeforeAvoid = false
+		}
+		for _, e := range converted {
 			appendBlock(e)
 		}
 	}
@@ -225,18 +233,10 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	}
 
 	if style.Display == "none" {
+		if style.StringSetName != "" {
+			return c.stringSetMarker(n, style)
+		}
 		return nil
-	}
-
-	// Handle visibility: hidden — render as invisible (preserves space).
-	if style.Visibility == "hidden" || style.Visibility == "collapse" {
-		style.Opacity = 0.001 // nearly transparent — preserves layout space
-		style.Color = layout.ColorWhite
-		style.BackgroundColor = nil
-		style.BorderTopWidth = 0
-		style.BorderRightWidth = 0
-		style.BorderBottomWidth = 0
-		style.BorderLeftWidth = 0
 	}
 
 	// Apply CSS counter-reset: push new counter values onto the stack.
@@ -302,6 +302,9 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	}
 
 	elems := c.convertElementInner(n, style)
+	if style.isHidden() {
+		elems = hideReplaced(n, elems)
+	}
 
 	// Register the element's id as a named-destination target so
 	// <a href="#id"> links resolve to it. Wrapping the produced element
@@ -513,6 +516,7 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	if len(before) > 0 {
 		elems = append(before, elems...)
 	}
+	c.breakBeforeAvoid = style.PageBreakBefore == "avoid" && len(elems) > 0
 	return elems
 }
 

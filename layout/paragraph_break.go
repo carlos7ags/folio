@@ -268,6 +268,7 @@ func breakLongWords(words []Word, maxWidth float64) []Word {
 				LetterSpacing: w.LetterSpacing,
 				WordSpacing:   w.WordSpacing,
 				GIDs:          chunkGIDs,
+				Hidden:        w.Hidden,
 			}
 			if shaped {
 				// Per-chunk pre-shape slice. Without this the
@@ -464,6 +465,7 @@ func breakAllWords(words []Word, maxWidth float64) []Word {
 				Decoration:    w.Decoration,
 				LetterSpacing: w.LetterSpacing,
 				WordSpacing:   w.WordSpacing,
+				Hidden:        w.Hidden,
 				SpaceAfter:    0, // no space between characters of same word
 			}
 			if j == len(runes)-1 {

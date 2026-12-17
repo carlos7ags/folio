@@ -778,6 +778,34 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	// sibling after the oversized child off the bottom of the page.
 	atTop := func() bool { return area.AtFragmentTop && fittedInFlow == 0 }
 
+	// keep snapshots the state before the first of the latest run of
+	// placed in-flow children that each keep with the child after them
+	// (break-after: avoid, a heading). When the child after the run cannot
+	// start here, the run moves with it to the overflow, as the renderer
+	// does for top-level elements; a run that starts at the top of the
+	// page stays, as moving it would gain it no room.
+	type keepMark struct {
+		idx, blocks, inFlow int
+		curY, remaining     float64
+		active              bool
+	}
+	var keep keepMark
+	// deferKept moves the child at idx, and the kept run before it, to the
+	// overflow. It reports false, changing nothing, when there is no run
+	// to move.
+	deferKept := func(idx int, elem Element) bool {
+		if !keep.active || (keep.inFlow == 0 && area.AtFragmentTop) {
+			return false
+		}
+		fittedBlocks = fittedBlocks[:keep.blocks]
+		curY, remaining = keep.curY, keep.remaining
+		fittedInFlow = keep.inFlow
+		allFit = false
+		overflowStartIdx = idx
+		overflowElements = append(append(overflowElements, d.elements[keep.idx:idx]...), elem)
+		return true
+	}
+
 	for idx, elem := range d.elements {
 		// Float child: place it beside same-side floats (stacking shift),
 		// register its extent, and consume no in-flow height.
@@ -918,6 +946,7 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			continue
 		}
 
+		before := keepMark{idx: idx, blocks: len(fittedBlocks), inFlow: fittedInFlow, curY: curY, remaining: remaining, active: true}
 		plan := elem.PlanLayout(LayoutArea{Width: innerWidth, Height: remaining, AtFragmentTop: atTop()})
 		if plan.Status == LayoutNothing && paginateOverflow && atTop() {
 			// Nothing fits even at the top of a page: force-place this child
@@ -941,6 +970,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			// still drawn (clipping) instead of looping forever — mirrors the
 			// flex column split guard.
 			if paginateOverflow && plan.Consumed > remaining+0.01 && fittedInFlow > 0 {
+				if deferKept(idx, elem) {
+					break
+				}
 				allFit = false
 				overflowStartIdx = idx
 				overflowElements = append(overflowElements, elem)
@@ -954,6 +986,11 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			curY += plan.Consumed
 			remaining -= plan.Consumed
 			fittedInFlow++
+			if kn, ok := baseElement(elem).(interface{ KeepWithNext() bool }); !ok || !kn.KeepWithNext() {
+				keep = keepMark{}
+			} else if !keep.active {
+				keep = before
+			}
 
 		case LayoutPartial:
 			// A child that wants to stay together (CSS break-inside: avoid) must
@@ -976,6 +1013,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			// rest moved on. Mirrors render_plans.go's KeepTogether check.
 			if paginateOverflow && fittedInFlow > 0 {
 				if kt, ok := baseElement(elem).(interface{ KeepTogether() bool }); ok && kt.KeepTogether() {
+					if deferKept(idx, elem) {
+						break
+					}
 					allFit = false
 					overflowStartIdx = idx
 					overflowElements = append(overflowElements, elem)
@@ -1002,6 +1042,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			}
 
 		case LayoutNothing:
+			if deferKept(idx, elem) {
+				break
+			}
 			allFit = false
 			overflowStartIdx = idx
 			overflowElements = append(overflowElements, elem)

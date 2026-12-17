@@ -5,6 +5,7 @@ package html
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,6 +40,23 @@ func parseColorAlpha(value string) (layout.Color, float64, bool) {
 		return layout.CMYK(cmyk[0], cmyk[1], cmyk[2], cmyk[3]), 1, true
 	}
 	return layout.RGB(c.R, c.G, c.B), c.A, true
+}
+
+// isTransparentColor reports whether value is a colour that paints
+// nothing: the transparent keyword, or any colour whose alpha is zero.
+func isTransparentColor(value string) bool {
+	if strings.EqualFold(strings.TrimSpace(value), "transparent") {
+		return true
+	}
+	_, alpha, ok := parseColorAlpha(value)
+	return ok && alpha == 0
+}
+
+// hasTransparentColor reports whether one of the space-separated fields
+// of a shorthand such as border or outline is a colour that paints
+// nothing.
+func hasTransparentColor(value string) bool {
+	return slices.ContainsFunc(splitTopLevelFields(value), isTransparentColor)
 }
 
 // parseAspectRatio parses a CSS aspect-ratio value.

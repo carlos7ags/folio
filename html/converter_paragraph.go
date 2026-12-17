@@ -6,6 +6,7 @@ package html
 import (
 	"strings"
 
+	"github.com/carlos7ags/folio/font"
 	"github.com/carlos7ags/folio/layout"
 
 	"golang.org/x/net/html"
@@ -61,6 +62,32 @@ func (c *converter) convertParagraph(n *html.Node, style computedStyle) []layout
 	}
 
 	return elems
+}
+
+// stringSetValue resolves a string-set value for an element whose text
+// content is text.
+func stringSetValue(value, text string) string {
+	value = strings.ReplaceAll(value, "content()", text)
+	return strings.Trim(value, `"'`)
+}
+
+// stringSetMarker returns an element that takes no space, draws nothing
+// and sets the named string of n's string-set where it sits in the flow.
+// CSS GCPM 3 §1.1.1.1 assigns the value of a display: none element at the
+// point its box would have been created, so it is still used there.
+func (c *converter) stringSetMarker(n *html.Node, style computedStyle) []layout.Element {
+	stdFont, embFont := c.resolveFontPair(style)
+	p := plainParagraph("", stdFont, embFont, style)
+	p.SetStringSet(style.StringSetName, stringSetValue(style.StringSetValue, collectText(n)))
+	return []layout.Element{p}
+}
+
+// plainParagraph returns a paragraph of one run of text at the style's
+// font size, hidden when the style is visibility: hidden. Unlike
+// layout.NewParagraph it accepts font-size: 0, whose text takes no space
+// and draws nothing.
+func plainParagraph(text string, std *font.Standard, emb *font.EmbeddedFont, style computedStyle) *layout.Paragraph {
+	return layout.NewStyledParagraph(layout.TextRun{Text: text, Font: std, Embedded: emb, FontSize: style.FontSize, Hidden: style.isHidden()})
 }
 
 // splitRunsAtBr splits a flat slice of TextRuns into groups separated by
@@ -120,19 +147,11 @@ func (c *converter) buildParagraphFromRuns(runs []layout.TextRun, style computed
 	}
 	p.SetLeading(style.LineHeight)
 	if style.StringSetName != "" {
-		value := style.StringSetValue
-		if strings.Contains(value, "content()") {
-			// Extract text from the runs (we don't have the HTML node here).
-			var textParts []string
-			for _, r := range runs {
-				if r.Text != "" {
-					textParts = append(textParts, r.Text)
-				}
-			}
-			value = strings.ReplaceAll(value, "content()", strings.Join(textParts, ""))
+		var text strings.Builder
+		for _, r := range runs {
+			text.WriteString(r.Text)
 		}
-		value = strings.Trim(value, `"'`)
-		p.SetStringSet(style.StringSetName, value)
+		p.SetStringSet(style.StringSetName, stringSetValue(style.StringSetValue, text.String()))
 	}
 	if style.TextIndent != 0 {
 		p.SetFirstLineIndent(style.TextIndent)
@@ -201,6 +220,7 @@ func (c *converter) convertText(n *html.Node, style computedStyle) []layout.Elem
 		BaselineShift:   baselineShiftFromStyle(style),
 		TextShadow:      textShadowFromStyle(style),
 		NoWrap:          whiteSpaceNoWrap(style.WhiteSpace),
+		Hidden:          style.isHidden(),
 	}
 	p := layout.NewStyledParagraph(run)
 	if run.NoWrap {
@@ -219,12 +239,7 @@ func (c *converter) convertText(n *html.Node, style computedStyle) []layout.Elem
 // convertBr produces a small empty paragraph to create a line break.
 func (c *converter) convertBr(style computedStyle) []layout.Element {
 	stdFont, embFont := c.resolveFontPair(style)
-	var p *layout.Paragraph
-	if embFont != nil {
-		p = layout.NewParagraphEmbedded(" ", embFont, style.FontSize)
-	} else {
-		p = layout.NewParagraph(" ", stdFont, style.FontSize)
-	}
+	p := plainParagraph(" ", stdFont, embFont, style)
 	p.SetLeading(style.LineHeight)
 	return []layout.Element{p}
 }
@@ -280,7 +295,7 @@ func (c *converter) convertPre(n *html.Node, style computedStyle) []layout.Eleme
 		}
 		// Replace tabs with spaces.
 		line = strings.ReplaceAll(line, "\t", "    ")
-		p := layout.NewParagraph(preserveSpaces(line), f, style.FontSize)
+		p := plainParagraph(preserveSpaces(line), f, nil, style)
 		p.SetLeading(1.4)
 		div.Add(p)
 	}
@@ -394,10 +409,30 @@ func (c *converter) convertInlineElement(n *html.Node, style computedStyle) layo
 	case atom.Svg:
 		elems = c.convertSVG(n, style)
 	}
+	if style.isHidden() {
+		elems = hideReplaced(n, elems)
+	}
 	if len(elems) > 0 {
 		return elems[0]
 	}
 	return nil
+}
+
+// hideReplaced makes the elements converted from n, an element with
+// visibility: hidden, keep their space and draw nothing when n has no
+// descendant that could set visibility: visible: an image, an inline SVG, a
+// rule, or preformatted text, whose descendants are drawn as its own text.
+// Other elements hide their own box and text in their styles.
+func hideReplaced(n *html.Node, elems []layout.Element) []layout.Element {
+	switch n.DataAtom {
+	case atom.Img, atom.Svg, atom.Hr, atom.Pre:
+	default:
+		return elems
+	}
+	for i, e := range elems {
+		elems[i] = layout.NewInvisible(e)
+	}
+	return elems
 }
 
 // convertInlineBlockElement converts a display:inline-block element into a

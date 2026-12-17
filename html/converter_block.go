@@ -633,12 +633,17 @@ const (
 
 // buildCellBorders creates layout.CellBorders from a computed style.
 func buildCellBorders(style computedStyle) layout.CellBorders {
-	return layout.CellBorders{
+	b := layout.CellBorders{
 		Top:    buildBorderForSide(borderTop, style.BorderTopWidth, style.BorderTopStyle, style.BorderTopColor),
 		Right:  buildBorderForSide(borderRight, style.BorderRightWidth, style.BorderRightStyle, style.BorderRightColor),
 		Bottom: buildBorderForSide(borderBottom, style.BorderBottomWidth, style.BorderBottomStyle, style.BorderBottomColor),
 		Left:   buildBorderForSide(borderLeft, style.BorderLeftWidth, style.BorderLeftStyle, style.BorderLeftColor),
 	}
+	b.Top.Transparent = style.BorderTopTransparent && b.Top.Width > 0
+	b.Right.Transparent = style.BorderRightTransparent && b.Right.Width > 0
+	b.Bottom.Transparent = style.BorderBottomTransparent && b.Bottom.Width > 0
+	b.Left.Transparent = style.BorderLeftTransparent && b.Left.Width > 0
+	return b
 }
 
 // buildBorderForSide creates a single layout.Border from width, style,
@@ -827,7 +832,7 @@ func (c *converter) convertDefinitionList(n *html.Node, style computedStyle) []l
 			}
 			text = applyTextTransform(text, childStyle.TextTransform)
 			f := resolveFont(childStyle)
-			p := layout.NewParagraph(text, f, childStyle.FontSize)
+			p := plainParagraph(text, f, nil, childStyle)
 			p.SetAlign(resolveTextAlign(childStyle))
 			p.SetLeading(childStyle.LineHeight)
 			div.Add(p)
@@ -900,7 +905,7 @@ func (c *converter) convertFigure(n *html.Node, style computedStyle) []layout.El
 			}
 			text = applyTextTransform(text, childStyle.TextTransform)
 			f := resolveFont(childStyle)
-			p := layout.NewParagraph(text, f, childStyle.FontSize)
+			p := plainParagraph(text, f, nil, childStyle)
 			p.SetAlign(layout.AlignCenter)
 			p.SetLeading(childStyle.LineHeight)
 			p.SetSpaceBefore(4)

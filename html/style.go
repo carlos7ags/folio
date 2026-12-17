@@ -89,6 +89,12 @@ type computedStyle struct {
 	BorderBottomStyle string
 	BorderLeftStyle   string
 
+	// A transparent border keeps its width and paints nothing.
+	BorderTopTransparent    bool
+	BorderRightTransparent  bool
+	BorderBottomTransparent bool
+	BorderLeftTransparent   bool
+
 	// Text direction (bidi)
 	Direction   layout.Direction // DirectionAuto (default), DirectionLTR, DirectionRTL
 	UnicodeBidi string           // "normal", "embed", "bidi-override", "isolate"
@@ -214,6 +220,8 @@ type computedStyle struct {
 	OutlineStyle  string
 	OutlineColor  layout.Color
 	OutlineOffset float64
+	// OutlineTransparent reports that the outline colour paints nothing.
+	OutlineTransparent bool
 
 	// Columns
 	ColumnCount     int
@@ -223,10 +231,16 @@ type computedStyle struct {
 	ColumnRuleStyle string // "solid", "dashed", "dotted"
 	ColumnRuleColor layout.Color
 	ColumnSpan      string // "none" (default), "all"
+	// ColumnRuleTransparent reports that the column rule colour paints
+	// nothing.
+	ColumnRuleTransparent bool
 
 	// Text decoration extensions
 	TextDecorationColor *layout.Color
 	TextDecorationStyle string // "solid", "dashed", "dotted", "double", "wavy"
+	// TextDecorationTransparent reports that the decoration colour paints
+	// nothing.
+	TextDecorationTransparent bool
 
 	// Box sizing
 	BoxSizing string // "content-box" (default), "border-box"
