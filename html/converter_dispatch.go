@@ -498,8 +498,11 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	}
 
 	// Page break after.
-	if style.PageBreakAfter == "always" {
+	switch style.PageBreakAfter {
+	case "always":
 		elems = append(elems, layout.NewAreaBreak())
+	case "avoid":
+		elems = keepLastWithNext(elems)
 	}
 
 	// Pop any counters that were reset by this element (restore nesting).
@@ -658,4 +661,26 @@ func (c *converter) convertElementInner(n *html.Node, style computedStyle) []lay
 		// Unknown element — treat as block container.
 		return c.convertBlock(n, style)
 	}
+}
+
+// keepLastWithNext marks the last box of elems to stay on the same page as
+// the element after it (break-after: avoid). A box that cannot carry the
+// mark itself is wrapped in a Div that does.
+func keepLastWithNext(elems []layout.Element) []layout.Element {
+	if len(elems) == 0 {
+		return elems
+	}
+	switch e := elems[len(elems)-1].(type) {
+	case *layout.Paragraph:
+		e.SetKeepWithNext(true)
+	case *layout.Div:
+		e.SetKeepWithNext(true)
+	case *layout.Heading, *layout.AreaBreak, *layout.Float:
+	default:
+		div := layout.NewDiv()
+		div.Add(e)
+		div.SetKeepWithNext(true)
+		elems[len(elems)-1] = div
+	}
+	return elems
 }

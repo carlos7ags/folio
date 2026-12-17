@@ -271,6 +271,14 @@ type MarginBoxContent struct {
 	// nil, as in body text. Nil when no fallback font is configured or
 	// found, or when the box is drawn with Embedded.
 	Fallback *font.Fallback
+	// NoWrap is true under white-space: nowrap or pre: the text stays on
+	// one line instead of wrapping inside the box.
+	NoWrap bool
+	// Clip is true under overflow: hidden: the text is clipped to the box.
+	Clip bool
+	// Ellipsis is true under text-overflow: ellipsis together with
+	// overflow: hidden and NoWrap: text wider than the box ends in "...".
+	Ellipsis bool
 }
 
 // PageMargins holds the margin values and margin-box content for a
@@ -450,6 +458,9 @@ func convertMarginBoxes(src map[string]MarginBoxContent) map[string]layout.Margi
 			Font:     mbc.Font,
 			Embedded: mbc.Embedded,
 			Fallback: mbc.Fallback,
+			NoWrap:   mbc.NoWrap,
+			Clip:     mbc.Clip,
+			Ellipsis: mbc.Ellipsis,
 		}
 	}
 	return out

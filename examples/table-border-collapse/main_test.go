@@ -99,18 +99,21 @@ func TestBorderCollapseExampleHiddenSuppresses(t *testing.T) {
 }
 
 // TestBorderCollapseExampleStylePriorityAtEqualWidth pins that double
-// outranks solid at equal width: exactly two 2pt strokes should be present
-// for the shared edge (double draws two parallel lines; solid would draw
-// only one).
+// outranks solid at equal width: the shared 2pt edge is drawn as two
+// parallel lines a third of its width each (a solid border would draw one
+// 2pt line).
 func TestBorderCollapseExampleStylePriorityAtEqualWidth(t *testing.T) {
 	widths := strokedLineWidths(t, examplePDFReader(t))
-	count := 0
+	thirds, solid := 0, 0
 	for _, w := range widths {
-		if math.Abs(w-2) < 1e-6 {
-			count++
+		switch {
+		case math.Abs(w-2.0/3) < 1e-4:
+			thirds++
+		case math.Abs(w-2) < 1e-6:
+			solid++
 		}
 	}
-	if count != 2 {
-		t.Errorf("expected exactly 2 strokes at 2pt width (double border wins), got %d; widths %v", count, widths)
+	if thirds != 2 || solid != 0 {
+		t.Errorf("expected two 2/3pt strokes and no 2pt stroke (double border wins), got %d and %d; widths %v", thirds, solid, widths)
 	}
 }

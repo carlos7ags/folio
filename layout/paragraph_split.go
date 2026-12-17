@@ -556,7 +556,8 @@ func (p *Paragraph) cloneWithWords(words []Word) *Paragraph {
 		textAlignLastSet: p.textAlignLastSet,
 		ellipsis:         p.ellipsis,
 		// firstIndent is NOT propagated — it only applies to the first line
-		orphans: p.orphans,
-		widows:  p.widows,
+		orphans:      p.orphans,
+		widows:       p.widows,
+		keepWithNext: p.keepWithNext,
 	}
 }

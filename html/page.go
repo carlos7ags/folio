@@ -214,6 +214,7 @@ func newSeededMargins(pc *PageConfig) *PageMargins {
 // font-weight/font-family from margin box declarations.
 func parseMarginBoxDecls(decls []cssDecl, defaultFontSize float64) MarginBoxContent {
 	var mbc MarginBoxContent
+	textOverflowEllipsis := false
 	for _, d := range decls {
 		prop := strings.TrimSpace(strings.ToLower(d.property))
 		val := strings.TrimSpace(d.value)
@@ -236,8 +237,16 @@ func parseMarginBoxDecls(decls []cssDecl, defaultFontSize float64) MarginBoxCont
 			mbc.FontWeight = parseFontWeight(val, 400)
 		case "font-family":
 			mbc.FontFamily = parseFontFamily(val)
+		case "white-space":
+			v := strings.ToLower(val)
+			mbc.NoWrap = v == "nowrap" || v == "pre"
+		case "overflow", "overflow-x":
+			mbc.Clip = strings.EqualFold(val, "hidden") || strings.EqualFold(val, "clip")
+		case "text-overflow":
+			textOverflowEllipsis = strings.EqualFold(val, "ellipsis")
 		}
 	}
+	mbc.Ellipsis = textOverflowEllipsis && mbc.Clip && mbc.NoWrap
 	return mbc
 }
 

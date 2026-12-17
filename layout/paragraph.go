@@ -34,6 +34,7 @@ type Paragraph struct {
 	firstIndent      float64           // first-line indent (points, from CSS text-indent)
 	orphans          int               // min lines at bottom of page before break (0 = disabled)
 	widows           int               // min lines at top of page after break (0 = disabled)
+	keepWithNext     bool              // CSS break-after: avoid; see SetKeepWithNext
 	ellipsis         bool              // if true, truncate overflowing text with "..."
 	wordBreak        string            // "normal" (default), "break-all", "keep-all"
 	hyphens          string            // "none", "manual" (default), "auto" (automatic hyphenation)
@@ -504,3 +505,15 @@ func (p *Paragraph) Layout(maxWidth float64) []Line {
 // lineBreakMarker is a sentinel value in the word list that signals a
 // forced line break from a \n character in the source text.
 const lineBreakMarker = "\x00linebreak"
+
+// SetKeepWithNext keeps the paragraph on the same page as the element
+// after it (CSS break-after: avoid): when that element cannot start on the
+// page, the paragraph's last fragment moves to the next page with it.
+func (p *Paragraph) SetKeepWithNext(v bool) *Paragraph {
+	p.keepWithNext = v
+	return p
+}
+
+// KeepWithNext reports whether the paragraph is kept with the element
+// after it.
+func (p *Paragraph) KeepWithNext() bool { return p.keepWithNext }

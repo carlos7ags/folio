@@ -280,7 +280,7 @@ func (c *converter) convertPre(n *html.Node, style computedStyle) []layout.Eleme
 		}
 		// Replace tabs with spaces.
 		line = strings.ReplaceAll(line, "\t", "    ")
-		p := layout.NewParagraph(line, f, style.FontSize)
+		p := layout.NewParagraph(preserveSpaces(line), f, style.FontSize)
 		p.SetLeading(1.4)
 		div.Add(p)
 	}

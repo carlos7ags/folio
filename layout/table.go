@@ -102,6 +102,11 @@ type Cell struct {
 	// the row count.
 	contentH, contentHAt float64
 	contentHOK           bool
+
+	// borderBox is true when the cell's borders are part of its box, as
+	// in the separated borders model: they take space in the row and
+	// column, and are drawn inside the box.
+	borderBox bool
 }
 
 // contentHeight returns the height the cell's content consumes at width.
@@ -184,6 +189,48 @@ func (c *Cell) padLeft() float64 {
 		return c.padSides.Left
 	}
 	return c.padding
+}
+
+// borderWidth returns the width b takes in a cell box: zero for no
+// border.
+func borderWidth(b Border) float64 {
+	if b.Style == BorderNone || b.Style == BorderHidden || b.Width <= 0 {
+		return 0
+	}
+	return b.Width
+}
+
+// insetTop returns the distance from the top of the cell box to its
+// content: the top padding, plus the top border in the separated model.
+func (c *Cell) insetTop() float64 {
+	if c.borderBox {
+		return c.padTop() + borderWidth(c.borders.Top)
+	}
+	return c.padTop()
+}
+
+// insetRight is insetTop for the right side.
+func (c *Cell) insetRight() float64 {
+	if c.borderBox {
+		return c.padRight() + borderWidth(c.borders.Right)
+	}
+	return c.padRight()
+}
+
+// insetBottom is insetTop for the bottom side.
+func (c *Cell) insetBottom() float64 {
+	if c.borderBox {
+		return c.padBottom() + borderWidth(c.borders.Bottom)
+	}
+	return c.padBottom()
+}
+
+// insetLeft is insetTop for the left side.
+func (c *Cell) insetLeft() float64 {
+	if c.borderBox {
+		return c.padLeft() + borderWidth(c.borders.Left)
+	}
+	return c.padLeft()
 }
 
 // SetBorders sets the cell borders.
@@ -367,7 +414,19 @@ func (t *Table) SetColumnWidths(widths []float64) *Table {
 // and the bottom border of each cell except the last row.
 func (t *Table) SetBorderCollapse(enabled bool) *Table {
 	t.borderCollapse = enabled
+	t.colWidthsValid = false
 	return t
+}
+
+// applyBorderModel marks every cell's borders as part of its box in the
+// separated borders model. Under border-collapse a border is centered on
+// the grid line between two cells instead.
+func (t *Table) applyBorderModel() {
+	for _, row := range t.rows {
+		for _, c := range row.cells {
+			c.borderBox = !t.borderCollapse
+		}
+	}
 }
 
 // BorderCollapse reports whether border-collapse is enabled.
@@ -550,6 +609,7 @@ func (t *Table) resolveColWidths(maxWidth float64) []float64 {
 // resolveColWidthsUncached does the actual width-resolution work; see
 // resolveColWidths for the memoization wrapper.
 func (t *Table) resolveColWidthsUncached(maxWidth float64) []float64 {
+	t.applyBorderModel()
 	nCols := t.numCols()
 	if nCols == 0 {
 		return nil
@@ -770,7 +830,7 @@ func (c *Cell) hasWidthHint(availWidth float64) bool {
 // size rather than whatever container width was current when the cell
 // was constructed.
 func cellIntrinsicWidths(cell *Cell, availWidth float64) (minW, maxW float64) {
-	pad := cell.padLeft() + cell.padRight()
+	pad := cell.insetLeft() + cell.insetRight()
 
 	// Lazy UnitValue hint (e.g. percentage) resolves against the
 	// table's actual maxWidth. This is the path used by the HTML
@@ -1072,8 +1132,8 @@ func spanGroupStarts(grid []gridRow) []int {
 // For Element cells, it also caches the laid-out lines in gc.
 func (t *Table) cellContentHeight(gc *gridCell) float64 {
 	cell := gc.cell
-	padH := cell.padTop() + cell.padBottom()
-	innerWidth := gc.spanWidth - cell.padLeft() - cell.padRight()
+	padH := cell.insetTop() + cell.insetBottom()
+	innerWidth := gc.spanWidth - cell.insetLeft() - cell.insetRight()
 	if innerWidth <= 0 {
 		return padH
 	}
@@ -1089,7 +1149,7 @@ func (t *Table) cellContentHeight(gc *gridCell) float64 {
 	}
 
 	// Count wrapped lines.
-	words := strings.Fields(cell.text)
+	words := strings.FieldsFunc(cell.text, isBreakingSpace)
 	if len(words) == 0 {
 		return cell.fontSize*1.2 + padH
 	}
@@ -1158,6 +1218,7 @@ func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
 	if area.Height <= 0 {
 		return LayoutPlan{Status: LayoutNothing}
 	}
+	t.applyBorderModel()
 
 	colWidths := t.resolveColWidths(area.Width)
 	grid, truncated := t.buildGridUpTo(colWidths, area.Height)
@@ -1673,6 +1734,18 @@ func drawCellBorders(stream *content.Stream, borders CellBorders, x, y, w, h flo
 	drawStyledBorder(stream, borders.Right, x+w, y, x+w, y+h)
 }
 
+// drawCellBordersInside draws each border of a box as a band inside the
+// box's edge, as wide as the border, so it paints over neither the box's
+// neighbors nor its content (which the border insets keep clear of it).
+func drawCellBordersInside(stream *content.Stream, borders CellBorders, x, y, w, h float64) {
+	top, bottom := y+h-borderWidth(borders.Top)/2, y+borderWidth(borders.Bottom)/2
+	left, right := x+borderWidth(borders.Left)/2, x+w-borderWidth(borders.Right)/2
+	drawStyledBorder(stream, borders.Top, x, top, x+w, top)
+	drawStyledBorder(stream, borders.Bottom, x, bottom, x+w, bottom)
+	drawStyledBorder(stream, borders.Left, left, y, left, y+h)
+	drawStyledBorder(stream, borders.Right, right, y, right, y+h)
+}
+
 // drawCellBordersCollapsed draws a cell's borders under border-collapse,
 // one segment per grid unit the cell spans, using the per-segment winners
 // resolveBorders computed (gc.segTop/segBottom/segLeft/segRight). This is
@@ -1902,10 +1975,10 @@ func drawStyledBorder(stream *content.Stream, b Border, x1, y1, x2, y2 float64) 
 		stream.Stroke()
 
 	case BorderDouble:
-		// Draw two lines separated by a gap equal to the line width.
-		// Total visual width = 3 * b.Width (line + gap + line).
-		offset := b.Width
-		stream.SetLineWidth(b.Width)
+		// Two lines and the gap between them, each a third of the
+		// border width, fill the border's width centered on the line.
+		offset := b.Width / 3
+		stream.SetLineWidth(b.Width / 3)
 		// Determine direction for offset (perpendicular to the line).
 		if x1 == x2 {
 			// Vertical line: offset horizontally.
@@ -2035,7 +2108,7 @@ func drawTableRowDirect(ctx DrawContext, tbl *Table, grid []gridRow, rowIndex in
 		} else if hasRadius {
 			drawCellBordersRounded(ctx.Stream, gc.cell.borders, cellX, cellBottomY, gc.spanWidth, cellH, r)
 		} else {
-			drawCellBorders(ctx.Stream, gc.cell.borders, cellX, cellBottomY, gc.spanWidth, cellH)
+			drawCellBordersInside(ctx.Stream, gc.cell.borders, cellX, cellBottomY, gc.spanWidth, cellH)
 		}
 
 		// Cell content.
@@ -2058,12 +2131,12 @@ func drawCellTextDirect(ctx DrawContext, cell *Cell, cellX, cellTopY, cellW, cel
 		return
 	}
 
-	innerW := cellW - cell.padLeft() - cell.padRight()
+	innerW := cellW - cell.insetLeft() - cell.insetRight()
 	if innerW <= 0 {
 		return
 	}
 
-	words := strings.Fields(cell.text)
+	words := strings.FieldsFunc(cell.text, isBreakingSpace)
 	if len(words) == 0 {
 		return
 	}
@@ -2106,7 +2179,7 @@ func drawCellTextDirect(ctx DrawContext, cell *Cell, cellX, cellTopY, cellW, cel
 
 	// Vertical alignment.
 	totalTextH := float64(len(textLines)) * lineHeight
-	innerH := cellH - cell.padTop() - cell.padBottom()
+	innerH := cellH - cell.insetTop() - cell.insetBottom()
 	vOffset := 0.0
 	switch cell.valign {
 	case VAlignMiddle:
@@ -2119,16 +2192,16 @@ func drawCellTextDirect(ctx DrawContext, cell *Cell, cellX, cellTopY, cellW, cel
 	}
 
 	for i, tl := range textLines {
-		baselineY := cellTopY - cell.padTop() - vOffset - float64(i+1)*lineHeight + (lineHeight-cell.fontSize)/2
+		baselineY := cellTopY - cell.insetTop() - vOffset - float64(i+1)*lineHeight + (lineHeight-cell.fontSize)/2
 
 		var textX float64
 		switch cell.align {
 		case AlignCenter:
-			textX = cellX + cell.padLeft() + (innerW-tl.width)/2
+			textX = cellX + cell.insetLeft() + (innerW-tl.width)/2
 		case AlignRight:
-			textX = cellX + cell.padLeft() + innerW - tl.width
+			textX = cellX + cell.insetLeft() + innerW - tl.width
 		default:
-			textX = cellX + cell.padLeft()
+			textX = cellX + cell.insetLeft()
 		}
 
 		drawTextLine(ctx, tl.words, textX, baselineY, innerW, cell.align, i == len(textLines)-1)
@@ -2138,12 +2211,12 @@ func drawCellTextDirect(ctx DrawContext, cell *Cell, cellX, cellTopY, cellW, cel
 // drawCellElementDirect renders a rich cell (Element content) using the plan system.
 func drawCellElementDirect(ctx DrawContext, gc gridCell, cellX, topY, rowHeight float64) {
 	cell := gc.cell
-	innerW := gc.spanWidth - cell.padLeft() - cell.padRight()
+	innerW := gc.spanWidth - cell.insetLeft() - cell.insetRight()
 
 	plan := cell.content.PlanLayout(LayoutArea{Width: innerW, Height: 1e9})
 
 	totalH := plan.Consumed
-	innerH := rowHeight - cell.padTop() - cell.padBottom()
+	innerH := rowHeight - cell.insetTop() - cell.insetBottom()
 	vOffset := 0.0
 	switch cell.valign {
 	case VAlignMiddle:
@@ -2155,8 +2228,8 @@ func drawCellElementDirect(ctx DrawContext, gc gridCell, cellX, topY, rowHeight 
 		vOffset = 0
 	}
 
-	contentX := cellX + cell.padLeft()
-	curY := topY - cell.padTop() - vOffset
+	contentX := cellX + cell.insetLeft()
+	curY := topY - cell.insetTop() - vOffset
 
 	for _, block := range plan.Blocks {
 		drawBlockRecursive(block, contentX, curY, ctx)

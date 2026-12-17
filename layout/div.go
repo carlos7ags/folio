@@ -109,6 +109,10 @@ type Div struct {
 	// the entire Div to the next page rather than splitting it.
 	keepTogether bool
 
+	// keepWithNext keeps the Div with the element after it (CSS
+	// break-after: avoid, or a heading's wrapper).
+	keepWithNext bool
+
 	// shrinkToFit makes the Div size to its content (CSS fit-content)
 	// when no explicit width is set, instead of filling the available
 	// area width. Used for display:inline-block atomic boxes.
@@ -436,6 +440,19 @@ func (d *Div) SetKeepTogether(v bool) *Div {
 // KeepTogether reports whether the Div should avoid splitting across pages.
 func (d *Div) KeepTogether() bool {
 	return d.keepTogether
+}
+
+// SetKeepWithNext keeps the Div on the same page as the element after it
+// (CSS break-after: avoid): when that element cannot start on the page,
+// the Div's last fragment moves to the next page with it.
+func (d *Div) SetKeepWithNext(v bool) *Div {
+	d.keepWithNext = v
+	return d
+}
+
+// KeepWithNext reports whether the Div is kept with the element after it.
+func (d *Div) KeepWithNext() bool {
+	return d.keepWithNext
 }
 
 // SetShrinkToFit enables shrink-to-fit (CSS fit-content) sizing. When enabled
@@ -1067,6 +1084,13 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	capturedDiv := d
 	capturedTotalH := totalH
 	capturedOuterW := effectiveWidth
+	// A box broken across pages draws its bottom border under its last
+	// fragment only (box-decoration-break: slice); the continuation drops
+	// the top border below.
+	capturedBorders := d.borders
+	if !allFit {
+		capturedBorders.Bottom = Border{}
+	}
 
 	// Horizontal alignment via auto margins.
 	xPos := d.relOffsetX
@@ -1148,9 +1172,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			}
 
 			if hasR {
-				drawRoundedBorders(ctx.Stream, capturedDiv.borders, absX, bottomY, capturedOuterW, capturedTotalH, rx, ry)
+				drawRoundedBorders(ctx.Stream, capturedBorders, absX, bottomY, capturedOuterW, capturedTotalH, rx, ry)
 			} else {
-				drawCellBorders(ctx.Stream, capturedDiv.borders, absX, bottomY, capturedOuterW, capturedTotalH)
+				drawCellBorders(ctx.Stream, capturedBorders, absX, bottomY, capturedOuterW, capturedTotalH)
 			}
 
 			// Draw outline after borders.
@@ -1208,14 +1232,16 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 
 	// Create overflow Div with remaining children.
 	overflowDiv := &Div{
-		elements:    overflowElements,
-		padding:     d.padding,
-		borders:     d.borders,
-		background:  d.background,
-		bgImage:     d.bgImage,
-		spaceAfter:  d.spaceAfter,
-		shrinkToFit: d.shrinkToFit,
+		elements:     overflowElements,
+		padding:      d.padding,
+		borders:      d.borders,
+		background:   d.background,
+		bgImage:      d.bgImage,
+		spaceAfter:   d.spaceAfter,
+		shrinkToFit:  d.shrinkToFit,
+		keepWithNext: d.keepWithNext,
 	}
+	overflowDiv.borders.Top = Border{}
 	return LayoutPlan{
 		Status: LayoutPartial, Consumed: consumed, Blocks: blocks, Overflow: overflowDiv,
 	}

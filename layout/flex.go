@@ -91,6 +91,10 @@ func (fi *FlexItem) SetBasisUnit(u UnitValue) *FlexItem { fi.basisUnit = &u; ret
 // SetAlignSelf overrides the container's align-items for this item.
 func (fi *FlexItem) SetAlignSelf(a AlignItems) *FlexItem { fi.alignSelf = &a; return fi }
 
+// hMargins returns the item's left plus right margin: the part of its
+// outer width that flexing neither grows nor shrinks.
+func (fi *FlexItem) hMargins() float64 { return fi.marginLeft + fi.marginRight }
+
 // SetMargins sets the margins on a flex item. Negative values extend beyond the parent.
 func (fi *FlexItem) SetMargins(top, right, bottom, left float64) *FlexItem {
 	fi.marginTop = top
@@ -253,7 +257,7 @@ func (f *Flex) MinWidth() float64 {
 		maxW := 0.0
 		for _, item := range f.items {
 			if m, ok := item.element.(Measurable); ok {
-				if w := m.MinWidth(); w > maxW {
+				if w := m.MinWidth() + item.hMargins(); w > maxW {
 					maxW = w
 				}
 			}
@@ -264,7 +268,7 @@ func (f *Flex) MinWidth() float64 {
 	sum := 0.0
 	for _, item := range f.items {
 		if m, ok := item.element.(Measurable); ok {
-			sum += m.MinWidth()
+			sum += m.MinWidth() + item.hMargins()
 		}
 	}
 	n := len(f.items)
@@ -292,7 +296,7 @@ func (f *Flex) MaxWidth() float64 {
 	sum := 0.0
 	for _, item := range f.items {
 		if m, ok := item.element.(Measurable); ok {
-			sum += m.MaxWidth()
+			sum += m.MaxWidth() + item.hMargins()
 		}
 	}
 	n := len(f.items)
@@ -494,8 +498,13 @@ func (f *Flex) planRow(area LayoutArea) LayoutPlan {
 			break
 		}
 
-		// Position items with justify-content and align-items.
-		xOffsets := f.computeJustifyOffsets(resolvedWidths, innerWidth)
+		// Position items with justify-content and align-items. Items are
+		// placed by their outer (margin-box) widths.
+		outerWidths := make([]float64, len(line.items))
+		for j, item := range line.items {
+			outerWidths[j] = resolvedWidths[j] + item.hMargins()
+		}
+		xOffsets := f.computeJustifyOffsets(outerWidths, innerWidth)
 
 		// margin-left: auto — absorb remaining space before this item,
 		// pushing it (and all subsequent items) to the right.
@@ -505,7 +514,7 @@ func (f *Flex) planRow(area LayoutArea) LayoutPlan {
 				usedBefore := xOffsets[j]
 				usedAfter := 0.0
 				for k := j; k < len(line.items); k++ {
-					usedAfter += resolvedWidths[k]
+					usedAfter += outerWidths[k]
 					if k > j {
 						usedAfter += f.columnGap
 					}
@@ -528,7 +537,7 @@ func (f *Flex) planRow(area LayoutArea) LayoutPlan {
 			yOffset := f.computeAlignOffset(item, lineCrossSize, itemPlans[j].Consumed)
 			for _, block := range itemPlans[j].Blocks {
 				b := block
-				b.X += f.padding.Left + xOffsets[j]
+				b.X += f.padding.Left + xOffsets[j] + item.marginLeft
 				b.Y += curY + yOffset
 				allChildren = append(allChildren, b)
 			}
@@ -618,7 +627,7 @@ func (f *Flex) partitionRowLines(basisWidths []float64, innerWidth float64) []fl
 	curWidth := 0.0
 
 	for i, item := range f.items {
-		itemW := basisWidths[i]
+		itemW := basisWidths[i] + item.hMargins()
 		gapW := 0.0
 		if len(curItems) > 0 {
 			gapW = f.columnGap
@@ -661,8 +670,12 @@ func (f *Flex) resolveGrowShrink(line flexLine, innerWidth float64) []float64 {
 	for _, b := range basis {
 		totalBasis += b
 	}
+	margins := 0.0
+	for _, item := range line.items {
+		margins += item.hMargins()
+	}
 
-	freeSpace := innerWidth - totalGap - totalBasis
+	freeSpace := innerWidth - totalGap - margins - totalBasis
 	resolved := make([]float64, n)
 	copy(resolved, basis)
 
@@ -678,7 +691,7 @@ func (f *Flex) resolveGrowShrink(line flexLine, innerWidth float64) []float64 {
 			}
 		}
 	} else if freeSpace < 0 {
-		shrinkItems(line.items, basis, resolved, innerWidth-totalGap)
+		shrinkItems(line.items, basis, resolved, innerWidth-totalGap-margins)
 	}
 	return resolved
 }

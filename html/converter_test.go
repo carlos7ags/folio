@@ -4293,9 +4293,11 @@ func TestProcessWhitespace(t *testing.T) {
 	}{
 		{"hello    world", "normal", "hello world"},
 		{"hello    world\nsecond", "normal", "hello world second"},
-		{"hello    world", "pre", "hello    world"},
-		{"hello    world\nsecond", "pre", "hello    world\nsecond"},
+		{"hello    world", "pre", "hello\u00a0\u00a0\u00a0 world"},
+		{"hello    world\nsecond", "pre", "hello\u00a0\u00a0\u00a0 world\nsecond"},
+		{"a b\n  c", "pre-wrap", "a b\n\u00a0\u00a0c"},
 		{"hello    world\nsecond", "pre-line", "hello world\nsecond"},
+		{"a\u00a0\u00a0 b", "normal", "a\u00a0\u00a0 b"},
 	}
 	for _, tt := range tests {
 		got := processWhitespace(tt.input, tt.ws)

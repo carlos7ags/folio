@@ -5,6 +5,7 @@ package layout
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/carlos7ags/folio/font"
@@ -489,9 +490,20 @@ func splitWords(text string) []string {
 		if i > 0 {
 			result = append(result, lineBreakMarker)
 		}
-		result = append(result, strings.Fields(line)...)
+		result = append(result, strings.FieldsFunc(line, isBreakingSpace)...)
 	}
 	return result
+}
+
+// isBreakingSpace reports whether r separates words. The no-break spaces
+// (U+00A0, U+2007, U+202F) glue the characters around them into one word
+// and keep their width, as in a browser.
+func isBreakingSpace(r rune) bool {
+	switch r {
+	case '\u00A0', '\u2007', '\u202F':
+		return false
+	}
+	return unicode.IsSpace(r)
 }
 
 // zeroWidthSpace is U+200B, a line break opportunity that takes no space.

@@ -294,7 +294,39 @@ func findNestedList(n *html.Node) *html.Node {
 
 // collapseWhitespace collapses runs of whitespace into single spaces and trims.
 func collapseWhitespace(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+	return strings.Join(strings.FieldsFunc(s, isCollapsibleSpace), " ")
+}
+
+// isCollapsibleSpace reports whether r is HTML document white space, the
+// only characters white-space processing collapses (CSS Text 3 §4.1). A
+// no-break space (U+00A0) is kept as written.
+func isCollapsibleSpace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f'
+}
+
+// preserveSpaces keeps every space of a run of spaces: the run's last
+// space stays a break opportunity and the ones before it become no-break
+// spaces, which layout neither collapses nor breaks at. Spaces that start
+// a line (indentation) all become no-break spaces, since layout drops the
+// spaces before a line's first word. Used for white-space: pre and
+// pre-wrap.
+func preserveSpaces(s string) string {
+	if !strings.Contains(s, "  ") && !strings.Contains(s, "\n ") && !strings.HasPrefix(s, " ") {
+		return s
+	}
+	var sb strings.Builder
+	sb.Grow(len(s) + 8)
+	lineStart := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == ' ' && (lineStart || (i+1 < len(s) && s[i+1] == ' ')) {
+			sb.WriteString("\u00a0")
+			continue
+		}
+		lineStart = c == '\n'
+		sb.WriteByte(c)
+	}
+	return sb.String()
 }
 
 // collapseWhitespaceInline collapses runs of whitespace into single spaces
@@ -305,7 +337,7 @@ func collapseWhitespace(s string) string {
 // in inline formatting contexts (collectRuns) where boundary whitespace
 // signals inter-word spacing between adjacent styled runs.
 func collapseWhitespaceInline(s string) string {
-	collapsed := strings.Join(strings.Fields(s), " ")
+	collapsed := strings.Join(strings.FieldsFunc(s, isCollapsibleSpace), " ")
 	if collapsed == "" {
 		// Whitespace-only text node: preserve as a single space so it
 		// maintains inter-element spacing (e.g. "<b>bold</b> <i>italic</i>").
@@ -379,7 +411,7 @@ func processWhitespace(s, whiteSpace string) string {
 	switch whiteSpace {
 	case "pre", "pre-wrap":
 		// Preserve whitespace and line breaks.
-		return s
+		return preserveSpaces(s)
 	case "pre-line":
 		// Collapse spaces/tabs but preserve line breaks.
 		var sb strings.Builder
@@ -388,7 +420,7 @@ func processWhitespace(s, whiteSpace string) string {
 			if i > 0 {
 				sb.WriteByte('\n')
 			}
-			sb.WriteString(strings.Join(strings.Fields(line), " "))
+			sb.WriteString(strings.Join(strings.FieldsFunc(line, isCollapsibleSpace), " "))
 		}
 		return strings.TrimSpace(sb.String())
 	default: // "normal", "nowrap"

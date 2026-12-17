@@ -4,7 +4,6 @@
 package layout
 
 import (
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/carlos7ags/folio/font"
@@ -443,7 +442,7 @@ func (p *Paragraph) measureWords(maxWidth float64) ([]Word, float64) {
 					// splitWords drops the leading whitespace of rest. The
 					// next run's glueAdjacentRuns zeroes it again if that
 					// run abuts this one.
-					if r, _ := utf8.DecodeRuneInString(rest); rest == "" || unicode.IsSpace(r) {
+					if r, _ := utf8.DecodeRuneInString(rest); rest == "" || isBreakingSpace(r) {
 						prev.SpaceAfter = spaceW
 					}
 				}
