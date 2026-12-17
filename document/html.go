@@ -111,31 +111,41 @@ func (d *Document) AddConvertResult(result *foliohtml.ConvertResult) error {
 		if len(pc.MarginBoxes) > 0 {
 			boxes := make(map[string]layout.MarginBox)
 			for name, mbc := range pc.MarginBoxes {
-				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded}
+				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded, Fallback: mbc.Fallback}
 			}
 			d.SetMarginBoxes(boxes)
 		}
 		if pc.First != nil && len(pc.First.MarginBoxes) > 0 {
 			boxes := make(map[string]layout.MarginBox)
 			for name, mbc := range pc.First.MarginBoxes {
-				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded}
+				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded, Fallback: mbc.Fallback}
 			}
 			d.SetFirstMarginBoxes(boxes)
 		}
 		if pc.Left != nil && len(pc.Left.MarginBoxes) > 0 {
 			boxes := make(map[string]layout.MarginBox)
 			for name, mbc := range pc.Left.MarginBoxes {
-				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded}
+				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded, Fallback: mbc.Fallback}
 			}
 			d.SetLeftMarginBoxes(boxes)
 		}
 		if pc.Right != nil && len(pc.Right.MarginBoxes) > 0 {
 			boxes := make(map[string]layout.MarginBox)
 			for name, mbc := range pc.Right.MarginBoxes {
-				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded}
+				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded, Fallback: mbc.Fallback}
 			}
 			d.SetRightMarginBoxes(boxes)
 		}
+	}
+
+	// An absolute item's containing block is the initial containing
+	// block, so it belongs on the page where this HTML's flow starts.
+	// When this result opens the document's flow, that is the first flow
+	// page; otherwise the page is not known here and the item goes on the
+	// last page.
+	absPage := -1
+	if len(d.elements) == 0 && len(result.Elements) > 0 {
+		absPage = 0
 	}
 
 	// Add all normal-flow elements.
@@ -148,7 +158,7 @@ func (d *Document) AddConvertResult(result *foliohtml.ConvertResult) error {
 			x:            abs.X,
 			y:            abs.Y,
 			width:        abs.Width,
-			pageIndex:    -1,
+			pageIndex:    absPage,
 			rightAligned: abs.RightAligned,
 			zIndex:       abs.ZIndex,
 			fixed:        abs.Fixed,

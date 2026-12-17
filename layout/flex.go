@@ -678,22 +678,62 @@ func (f *Flex) resolveGrowShrink(line flexLine, innerWidth float64) []float64 {
 			}
 		}
 	} else if freeSpace < 0 {
-		// Shrink.
-		totalShrinkScaled := 0.0
-		for i, item := range line.items {
-			totalShrinkScaled += item.shrink * basis[i]
-		}
-		if totalShrinkScaled > 0 {
-			for i, item := range line.items {
-				ratio := (item.shrink * basis[i]) / totalShrinkScaled
-				resolved[i] += freeSpace * ratio // freeSpace is negative
-				if resolved[i] < 0 {
-					resolved[i] = 0
-				}
-			}
-		}
+		shrinkItems(line.items, basis, resolved, innerWidth-totalGap)
 	}
 	return resolved
+}
+
+// shrinkItems shrinks the items of a line whose bases overflow avail, in
+// proportion to flex-shrink times basis (CSS Flexbox §9.7). An item is
+// never shrunk below its automatic minimum size, its min-content width
+// (CSS Flexbox §4.5), capped by its basis: an item that would go below
+// it is frozen there and the rest of the overflow is shared among the
+// other items. The line overflows when the minimums do not fit.
+func shrinkItems(items []*FlexItem, basis, resolved []float64, avail float64) {
+	n := len(items)
+	minW := make([]float64, n)
+	for i, item := range items {
+		if m, ok := item.element.(Measurable); ok {
+			minW[i] = min(m.MinWidth(), basis[i])
+		}
+	}
+	frozen := make([]bool, n)
+	for {
+		remaining := avail
+		totalShrinkScaled := 0.0
+		for i, item := range items {
+			if frozen[i] {
+				remaining -= resolved[i]
+				continue
+			}
+			remaining -= basis[i]
+			totalShrinkScaled += item.shrink * basis[i]
+		}
+		if remaining >= 0 || totalShrinkScaled <= 0 {
+			for i := range items {
+				if !frozen[i] {
+					resolved[i] = basis[i]
+				}
+			}
+			return
+		}
+		clamped := false
+		for i, item := range items {
+			if frozen[i] {
+				continue
+			}
+			ratio := (item.shrink * basis[i]) / totalShrinkScaled
+			resolved[i] = max(basis[i]+remaining*ratio, 0) // remaining is negative
+			if resolved[i] < minW[i] {
+				resolved[i] = minW[i]
+				frozen[i] = true
+				clamped = true
+			}
+		}
+		if !clamped {
+			return
+		}
+	}
 }
 
 // computeJustifyOffsets computes the X offset for each item based on justify-content.

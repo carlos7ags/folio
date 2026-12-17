@@ -3,7 +3,12 @@
 
 package layout
 
-import "slices"
+import (
+	"slices"
+	"unicode/utf8"
+
+	"github.com/carlos7ags/folio/unicode/grapheme"
+)
 
 // buildLine creates a Line from a slice of words.
 func buildLine(words []Word, width, height float64, align Align, isLast bool) Line {
@@ -156,6 +161,37 @@ func applyEllipsisWords(wordLines [][]Word, widths []float64, maxWidth float64) 
 	return [][]Word{truncated.Words}, []float64{truncated.Width}, true
 }
 
+// cutWordToFit returns w cut to its longest prefix of whole grapheme
+// clusters that fits maxWidth, possibly empty. It reports false, leaving
+// the word whole, when the word is drawn from shaped glyphs or shaped
+// text, which a prefix of its text does not describe.
+func cutWordToFit(w Word, maxWidth float64) (Word, bool) {
+	if len(w.GIDs) > 0 || (w.OriginalText != "" && w.OriginalText != w.Text) ||
+		(w.Font == nil && w.Embedded == nil) {
+		return w, false
+	}
+	m := wordMeasurer(w)
+	measure := func(s string) float64 {
+		width := m.MeasureString(s, w.FontSize)
+		if n := utf8.RuneCountInString(s); n > 1 && w.LetterSpacing != 0 {
+			width += w.LetterSpacing * float64(n-1)
+		}
+		return width
+	}
+	breaks := grapheme.Breaks(w.Text)
+	end := 0
+	for _, b := range breaks[1:] {
+		if measure(w.Text[:b]) > maxWidth {
+			break
+		}
+		end = b
+	}
+	w.Text = w.Text[:end]
+	w.OriginalText = ""
+	w.Width = measure(w.Text)
+	return w, true
+}
+
 // truncateWithEllipsis truncates a line's words so the total width plus "..."
 // fits within maxWidth. The ellipsis is appended to the last visible word's text.
 func truncateWithEllipsis(line Line, maxWidth float64) Line {
@@ -175,7 +211,8 @@ func truncateWithEllipsis(line Line, maxWidth float64) Line {
 		ellipsisW = lastWord.FontSize * 0.9
 	}
 
-	// Find how many words fit with room for "...".
+	// Find how many words fit with room for "...". A first word that does
+	// not fit is cut inside, at a grapheme cluster boundary.
 	w := 0.0
 	cutIdx := len(line.Words)
 	for i, word := range line.Words {
@@ -183,9 +220,16 @@ func truncateWithEllipsis(line Line, maxWidth float64) Line {
 		if i > 0 {
 			nextW += line.Words[i-1].SpaceAfter
 		}
-		if nextW+ellipsisW > maxWidth && i > 0 {
-			cutIdx = i
-			break
+		if nextW+ellipsisW > maxWidth {
+			if i > 0 {
+				cutIdx = i
+				break
+			}
+			if cut, ok := cutWordToFit(word, maxWidth-ellipsisW); ok {
+				line.Words = append([]Word{cut}, line.Words[1:]...)
+				cutIdx = 1
+				break
+			}
 		}
 		w = nextW
 	}

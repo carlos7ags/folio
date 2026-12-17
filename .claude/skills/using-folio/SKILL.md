@@ -78,6 +78,11 @@ be inlined as data: URIs".
 - `FallbackFontPath string` — a Unicode TTF/OTF for glyphs outside
   WinAnsiEncoding (CJK, emoji, many accented scripts). Resolved via `BaseFS`
   when set.
+- `FallbackFonts []font.Face` — fallback fonts parsed once (`font.ParseFont`
+  on embedded bytes) and reused across conversions; tried in order, before
+  `FallbackFontPath`.
+- `NoSystemFonts bool` — skip the search of system font directories for a
+  fallback, so output is the same on every host.
 - `StrictAssets bool` — turn asset-load failures (missing fonts, broken image
   paths, unreadable stylesheets) into a returned error instead of warn-and-
   continue. Turn it **on in dev/CI** to catch broken paths; leave off in prod.

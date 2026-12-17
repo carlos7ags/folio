@@ -494,6 +494,35 @@ func splitWords(text string) []string {
 	return result
 }
 
+// zeroWidthSpace is U+200B, a line break opportunity that takes no space.
+const zeroWidthSpace = "\u200B"
+
+// splitAtZeroWidthSpace splits each word at U+200B into pieces that may
+// break apart without a space between them, dropping the U+200B itself.
+// glued[i] is true when pieces[i] is followed by such a break rather than
+// by the whitespace that ended the word.
+func splitAtZeroWidthSpace(words []string) (pieces []string, glued []bool) {
+	glued = make([]bool, 0, len(words))
+	for _, w := range words {
+		if w == lineBreakMarker || !strings.Contains(w, zeroWidthSpace) {
+			pieces = append(pieces, w)
+			glued = append(glued, false)
+			continue
+		}
+		first := len(pieces)
+		for _, p := range strings.Split(w, zeroWidthSpace) {
+			if p != "" {
+				pieces = append(pieces, p)
+				glued = append(glued, true)
+			}
+		}
+		if len(pieces) > first {
+			glued[len(glued)-1] = false
+		}
+	}
+	return pieces, glued
+}
+
 // splitLeadingPunct splits a string into a leading punctuation prefix
 // and the remainder. Returns ("", s) if s does not start with punctuation.
 func splitLeadingPunct(s string) (punct, rest string) {

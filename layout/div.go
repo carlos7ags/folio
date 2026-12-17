@@ -746,6 +746,11 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	paginateOverflow := d.heightUnit == nil && d.aspectRatio == 0 &&
 		d.maxHeightUnit == nil && d.maxHeight == 0 && d.overflow != "hidden"
 
+	// definiteFits is true when the box has a definite height and the
+	// whole box fits in the area.
+	definiteFits := d.heightUnit != nil &&
+		d.heightUnit.Resolve(area.Height)+d.spaceBefore+d.spaceAfter <= area.Height
+
 	// atTop reports whether this container sits at the top of its
 	// fragmentainer with no in-flow child placed yet, so deferring the
 	// current child to the next page gains it no room. Floats placed beside
@@ -901,6 +906,12 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			// Nothing fits even at the top of a page: force-place this child
 			// and paginate its siblings, rather than relocate (and then
 			// force-place) the whole container with everything after it.
+			plan = elem.PlanLayout(LayoutArea{Width: innerWidth, Height: 1e9})
+		} else if plan.Status != LayoutFull && definiteFits {
+			// A box with a definite height that fits the space it was given
+			// contains its content: content taller than the box overflows
+			// it (or is clipped by it), as in a browser, instead of
+			// carrying the rest of the box to the next page.
 			plan = elem.PlanLayout(LayoutArea{Width: innerWidth, Height: 1e9})
 		}
 

@@ -75,10 +75,11 @@ func TestMeasureStringSpace(t *testing.T) {
 }
 
 func TestMeasureStringUnknownCharFallback(t *testing.T) {
-	// Characters not in the width table should use the default (key 0)
-	// Helvetica default = 278
-	got := Helvetica.MeasureString("\u4e16", 10) // 世 (CJK, not in our table)
-	expected := 2.78                             // default width 278/1000 * 10
+	// A character outside WinAnsi is drawn as '?' by Encode, so it
+	// measures as '?' (556 in Helvetica); measuring it narrower lets the
+	// next word overlap the drawn '?'.
+	got := Helvetica.MeasureString("\u4e16", 10) // 世 (CJK, not in WinAnsi)
+	expected := 5.56                             // '?' width 556/1000 * 10
 	if math.Abs(got-expected) > 0.001 {
 		t.Errorf("expected %.3f, got %.3f", expected, got)
 	}
@@ -412,18 +413,12 @@ func TestMeasureStringClusterPrecomposedMatchesDecomposed(t *testing.T) {
 // TestMeasureStringClusterSpacingMarkTakesAdvance verifies that
 // SpacingMark codepoints (GB9a, e.g. Devanagari vowel signs) still
 // contribute their advance, unlike Extend marks. Helvetica does not
-// map Devanagari codepoints, so both characters fall back to the
-// .notdef width (278 for Helvetica); the cluster must therefore
-// measure as 2 * 278, not 1 * 278.
+// encode Devanagari, so both characters are drawn and measured as
+// '?'; the cluster must therefore measure as two '?', not one.
 func TestMeasureStringClusterSpacingMarkTakesAdvance(t *testing.T) {
 	// U+0915 (Devanagari ka) + U+093E (vowel sign aa, SpacingMark).
 	got := Helvetica.MeasureString("\u0915\u093E", 12)
-	// Both runes miss the Helvetica table; fallback width = helveticaWidths[0] or 278.
-	defaultW, ok := helveticaWidths[0]
-	if !ok || defaultW == 0 {
-		defaultW = 500
-	}
-	want := 2 * float64(defaultW) / 1000.0 * 12
+	want := 2 * float64(helveticaWidths['?']) / 1000.0 * 12
 	if math.Abs(got-want) > 0.0001 {
 		t.Errorf("SpacingMark should contribute advance: got %.6f, want %.6f", got, want)
 	}

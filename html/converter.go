@@ -38,10 +38,27 @@ type Options struct {
 	// PageHeight is the page height in points (default 792 = US Letter).
 	PageHeight float64
 	// FallbackFontPath is a Unicode-capable TTF/OTF font used when text
-	// contains characters outside WinAnsiEncoding (e.g. CJK, emoji). When
-	// BaseFS is set, the path is resolved through it first; otherwise the
-	// converter searches common system font locations.
+	// contains characters outside WinAnsiEncoding (e.g. CJK, emoji). A
+	// relative path is resolved through BaseFS first, then the OS; an
+	// absolute path is read from the OS. It is read and parsed on every
+	// conversion; use FallbackFonts to parse a font once.
 	FallbackFontPath string
+	// FallbackFonts are parsed fonts for text the standard font cannot
+	// encode, tried in order before FallbackFontPath. Each character is
+	// set in the first font that has a glyph for it, or in the first font
+	// when none has. Parse a font once with font.ParseFont (from bytes,
+	// for example an embedded file) or font.LoadFont and pass it to every
+	// conversion: a font.Face is safe for concurrent use, and each
+	// conversion embeds only the glyphs it uses.
+	FallbackFonts []font.Face
+	// NoSystemFonts turns off the search of common system font locations
+	// (macOS, Linux and Windows font directories) for a fallback font.
+	// The search runs only when neither FallbackFonts nor FallbackFontPath
+	// provides a font, so its result depends on the fonts installed on the
+	// host. With NoSystemFonts set and no fallback configured, characters
+	// outside the standard font's encoding are drawn as "?" and the output
+	// is the same on every host. Default false: the search runs.
+	NoSystemFonts bool
 	// URLPolicy is called before the converter fetches a remote URL
 	// (for <img src="http://...">, background-image: url(), etc.), and
 	// again for each redirect hop. Return nil to allow the fetch, or an
@@ -150,6 +167,8 @@ func (o *Options) defaults() Options {
 	}
 	out.BaseFS = o.BaseFS
 	out.FallbackFontPath = o.FallbackFontPath
+	out.FallbackFonts = o.FallbackFonts
+	out.NoSystemFonts = o.NoSystemFonts
 	out.URLPolicy = o.URLPolicy
 	out.AllowRemoteFetch = o.AllowRemoteFetch
 	out.AllowAbsolutePaths = o.AllowAbsolutePaths
@@ -248,6 +267,10 @@ type MarginBoxContent struct {
 	// font-style/font-weight/font-family resolves to a standard font
 	// instead (see resolveMarginBoxFont).
 	Embedded *font.EmbeddedFont
+	// Fallback draws the characters Font cannot encode when Embedded is
+	// nil, as in body text. Nil when no fallback font is configured or
+	// found, or when the box is drawn with Embedded.
+	Fallback *font.Fallback
 }
 
 // PageMargins holds the margin values and margin-box content for a
@@ -426,6 +449,7 @@ func convertMarginBoxes(src map[string]MarginBoxContent) map[string]layout.Margi
 			HasColor: mbc.HasColor,
 			Font:     mbc.Font,
 			Embedded: mbc.Embedded,
+			Fallback: mbc.Fallback,
 		}
 	}
 	return out
@@ -438,8 +462,23 @@ func convertMarginBoxes(src map[string]MarginBoxContent) map[string]layout.Margi
 func (c *converter) resolveMarginBoxFonts(src map[string]MarginBoxContent, bodyEmbedded *font.EmbeddedFont) {
 	for name, mbc := range src {
 		mbc.Font, mbc.Embedded = c.resolveMarginBoxFont(mbc, bodyEmbedded)
+		if mbc.Embedded == nil && marginBoxMayNeedFallback(mbc) {
+			mbc.Fallback = c.getFallback()
+		}
 		src[name] = mbc
 	}
+}
+
+// marginBoxMayNeedFallback reports whether a margin box drawn with a
+// standard font can hold characters that font cannot encode: its literal
+// content has some, or it shows a string-set value, which is known only
+// when the page is drawn.
+func marginBoxMayNeedFallback(mbc MarginBoxContent) bool {
+	f := mbc.Font
+	if f == nil {
+		f = font.Helvetica
+	}
+	return !f.CanEncode(mbc.Content) || strings.Contains(mbc.Content, "{string(")
 }
 
 // defaultMarginBoxFont returns the embedded font that body text resolves to,
@@ -666,8 +705,8 @@ type converter struct {
 	containerWidth float64 // current container width in points for resolving % widths
 
 	// Unicode fallback: lazily loaded when text contains non-WinAnsi characters.
-	fallbackFont       *font.EmbeddedFont
-	fallbackFontLoaded bool // true after first attempt (even if failed)
+	fallback       *font.Fallback
+	fallbackLoaded bool // true after first attempt (even if failed)
 
 	// CSS counters: maps counter name → stack of values (for nesting).
 	counters map[string][]int

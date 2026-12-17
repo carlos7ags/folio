@@ -417,11 +417,18 @@ func (c *converter) convertTableRowKind(n *html.Node, tbl *layout.Table, parentS
 		cellElems := c.walkChildren(child, cellStyle)
 
 		var cell *layout.Cell
-		switch len(cellElems) {
-		case 0:
+		switch {
+		case len(cellElems) == 0:
 			f := resolveFont(cellStyle)
 			cell = row.AddCell(" ", f, cellStyle.FontSize)
-		case 1:
+		case cellStyle.Overflow == "hidden":
+			// The cell's content is clipped to its content box.
+			div := layout.NewDiv().SetOverflow("hidden")
+			for _, e := range cellElems {
+				div.Add(e)
+			}
+			cell = row.AddCellElement(div)
+		case len(cellElems) == 1:
 			cell = row.AddCellElement(cellElems[0])
 		default:
 			div := layout.NewDiv()

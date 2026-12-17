@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/carlos7ags/folio/font"
+	"github.com/carlos7ags/folio/unicode/grapheme"
 )
 
 // runMeasurer returns the text measurer for a run, defaulting to
@@ -182,7 +183,8 @@ func inlineSpaceAfter(measured []Word, runs []TextRun, currentIdx int) float64 {
 }
 
 // MinWidth implements Measurable. Returns the width of the longest word
-// (the narrowest the paragraph can be without clipping). Under
+// (the narrowest the paragraph can be without clipping), or of the widest
+// grapheme cluster under word-break: break-all or break-word. Under
 // white-space:nowrap there is no wrap opportunity at all, so the paragraph
 // can't shrink below its full single-line width — a shrink-to-fit/auto-width
 // container sized to the longest *word* would be too narrow and the nowrap
@@ -200,7 +202,11 @@ func (p *Paragraph) MinWidth() float64 {
 	maxWordW := 0.0
 	for _, run := range p.runs {
 		measurer := runMeasurer(run)
-		for _, w := range splitWords(run.Text) {
+		words, _ := splitAtZeroWidthSpace(splitWords(run.Text))
+		if p.breaksAnywhere() {
+			words = graphemeClusters(words)
+		}
+		for _, w := range words {
 			if w == lineBreakMarker {
 				continue
 			}
@@ -218,6 +224,29 @@ func (p *Paragraph) MinWidth() float64 {
 	p.cachedMinW = maxWordW
 	p.minWValid = true
 	return maxWordW
+}
+
+// breaksAnywhere reports whether word-break lets a line break between
+// any two grapheme clusters of a word: break-all, and break-word, which
+// CSS Text 3 defines as overflow-wrap: anywhere, whose break opportunities
+// count toward the min-content width.
+func (p *Paragraph) breaksAnywhere() bool {
+	return p.wordBreak == "break-all" || p.wordBreak == "break-word"
+}
+
+// graphemeClusters returns the grapheme clusters of words, in order.
+func graphemeClusters(words []string) []string {
+	var out []string
+	for _, w := range words {
+		if w == lineBreakMarker {
+			continue
+		}
+		breaks := grapheme.Breaks(w)
+		for i := 0; i+1 < len(breaks); i++ {
+			out = append(out, w[breaks[i]:breaks[i+1]])
+		}
+	}
+	return out
 }
 
 // MaxWidth implements Measurable. Returns the width of all text on a single
@@ -421,10 +450,10 @@ func (p *Paragraph) measureWords(maxWidth float64) ([]Word, float64) {
 			}
 		}
 
-		words := splitWords(text)
+		words, glued := splitAtZeroWidthSpace(splitWords(text))
 		nextLineBreak := nextLineBreakFromBr
 		nextLineBreakFromBr = false
-		for _, w := range words {
+		for wi, w := range words {
 			if w == lineBreakMarker {
 				if nextLineBreak {
 					measured = append(measured, Word{
@@ -470,6 +499,9 @@ func (p *Paragraph) measureWords(maxWidth float64) ([]Word, float64) {
 			} else {
 				shapeAndMeasureWord(&word, run, measurer)
 				measured = append(measured, word)
+			}
+			if glued[wi] {
+				measured[len(measured)-1].SpaceAfter = 0
 			}
 			nextLineBreak = false
 		}

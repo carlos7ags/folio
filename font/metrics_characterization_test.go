@@ -25,8 +25,14 @@ func referenceMeasureStandard(f *Standard, text string, fontSize float64) float6
 	// measures symbolic fonts by the glyph Encode selects.
 	sym := f.symbolic()
 	lookupWidth := func(r rune) float64 {
+		if f.isDroppedIgnorable(r) {
+			return 0
+		}
 		if sym != nil {
 			return float64(sym.runeWidth(r))
+		}
+		if !CanEncodeWinAnsiRune(r) {
+			r = '?'
 		}
 		w, ok := widths[r]
 		if !ok {

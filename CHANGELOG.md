@@ -7,7 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- **`html.Options.FallbackFonts` and `html.Options.NoSystemFonts`** — fallback fonts can be passed as parsed faces (parsed once, for example from embedded bytes, and tried in order), and the search of system font directories can be turned off so output does not depend on the host ([#521](https://github.com/carlos7ags/folio/issues/521)).
+- **`font.IsDefaultIgnorable` and `layout.SplitTextByFont`**.
+
 ### Fixed
+
+- **Table columns fit the table** — `word-break: break-all | break-word` lowers a cell's minimum width to one character, a column whose minimum still does not fit is narrowed and its words broken instead of pushing the table off the page, and a width on any cell of a column (such as its `<th>`) sets the column's width ([#513](https://github.com/carlos7ags/folio/issues/513)).
+- **A body-level `position: absolute` element is drawn on the first page**, not the last ([#514](https://github.com/carlos7ags/folio/issues/514)).
+- **A flex item is not shrunk below its min-content width**, so an amount is no longer broken mid-number ([#515](https://github.com/carlos7ags/folio/issues/515)).
+- **`text-overflow: ellipsis` cuts a word wider than its box** at a grapheme boundary, and `overflow: hidden` on a table cell clips its content ([#516](https://github.com/carlos7ags/folio/issues/516)).
+- **`@page` margin-box text uses the fallback font** for characters the standard font cannot encode ([#517](https://github.com/carlos7ags/folio/issues/517)).
+- **A combining mark stays with its base letter** — text is composed (NFC) before fonts are chosen ([#518](https://github.com/carlos7ags/folio/issues/518)).
+- **Default-ignorable characters (U+200B, U+FEFF, U+2060, joiners, bidi controls, variation selectors) are not drawn** and do not switch fonts; U+200B is a line break opportunity ([#519](https://github.com/carlos7ags/folio/issues/519)).
+- **A character outside WinAnsi drawn as `?` is measured as `?`**, so the space after it is kept ([#520](https://github.com/carlos7ags/folio/issues/520)).
+- **Long tables lay out in linear time** — a table split across pages no longer re-measures every remaining row on each page ([#522](https://github.com/carlos7ags/folio/issues/522)).
+- **A box with a definite height that fits the page keeps overflowing content in place** instead of carrying it, and everything after it, to the next page (for example `height: 0` with text in it).
 
 - **`AddAbsolute` on a document with only manually added pages now draws on the last of them instead of appending a blank page** — absolutes targeting "the last page" were always handed to the layout engine, which, with no flow content, created a page of its own after the `AddPage` pages, so stamping a barcode onto an imported template (`folio_document_add_absolute` in the C API) put it on a new page 2. With no flow content they are now laid out against the last manual page and merged into it (resources renamed to avoid collisions, links, named destinations and structure tags preserved); documents with flow content are unchanged ([#448](https://github.com/carlos7ags/folio/issues/448)).
 

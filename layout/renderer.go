@@ -165,6 +165,10 @@ type MarginBox struct {
 	// and embedded — required for PDF/A. When nil the renderer falls back
 	// to Font, or plain Helvetica if Font is also nil.
 	Embedded *font.EmbeddedFont
+	// Fallback draws the characters Font cannot encode when Embedded is
+	// nil, split by grapheme cluster as in [SplitTextByFont]. Nil draws
+	// them with Font, which shows "?" for them.
+	Fallback *font.Fallback
 }
 
 // MarginBoxSet holds margin boxes for a page variant.
@@ -318,25 +322,28 @@ func (r *Renderer) drawMarginBoxes(ctx *DrawContext, pageIdx int, margins Margin
 			textColor = Color{R: box.Color[0], G: box.Color[1], B: box.Color[2]}
 		}
 
-		// Choose the drawing word: an embedded font (PDF/A-safe, Identity-H
-		// GID encoding) when one was stamped on the box, otherwise the
-		// box's own resolved standard font, falling back to plain
-		// Helvetica. Width is measured with the same font so alignment
-		// math is consistent.
-		word := Word{FontSize: fontSize, OriginalText: text, Text: text}
-		var textWidth float64
+		// Choose the drawing words: an embedded font (PDF/A-safe,
+		// Identity-H GID encoding) when one was stamped on the box,
+		// otherwise the box's own resolved standard font, falling back to
+		// plain Helvetica, with the fallback fonts for the characters it
+		// cannot encode. Width is measured with the same fonts so
+		// alignment math is consistent.
+		var words []Word
 		if box.Embedded != nil {
-			word.Embedded = box.Embedded
-			textWidth = box.Embedded.MeasureString(text, fontSize)
+			words = []Word{{Embedded: box.Embedded, FontSize: fontSize, OriginalText: text, Text: text}}
 		} else {
 			f := box.Font
 			if f == nil {
 				f = font.Helvetica
 			}
-			word.Font = f
-			textWidth = f.MeasureString(text, fontSize)
+			for _, run := range SplitTextByFont(text, f, box.Fallback) {
+				words = append(words, Word{Font: run.Font, Embedded: run.Embedded, FontSize: fontSize, OriginalText: run.Text, Text: run.Text})
+			}
 		}
-		resName := registerFont(ctx.Page, word)
+		var textWidth float64
+		for _, w := range words {
+			textWidth += wordMeasurer(w).MeasureString(w.Text, fontSize)
+		}
 
 		var x, y float64
 		switch name {
@@ -370,17 +377,19 @@ func (r *Renderer) drawMarginBoxes(ctx *DrawContext, pageIdx int, margins Margin
 		}
 		setFillColor(ctx.Stream, textColor)
 		ctx.Stream.BeginText()
-		ctx.Stream.SetFont(resName, fontSize)
 		ctx.Stream.MoveText(x, y)
-		if box.Embedded != nil {
-			// Embedded fonts require Identity-H GID encoding; route through
-			// the shared embedded-word drawer so glyph subsetting is recorded
-			// via EncodeString.
-			drawWordEmbedded(ctx.Stream, word)
-		} else {
-			// Standard fonts show bytes in the font's own encoding
-			// (WinAnsi, or built-in for Symbol and ZapfDingbats).
-			ctx.Stream.ShowText(word.Font.Encode(text))
+		for _, w := range words {
+			ctx.Stream.SetFont(registerFont(ctx.Page, w), fontSize)
+			if w.Embedded != nil {
+				// Embedded fonts require Identity-H GID encoding; route
+				// through the shared embedded-word drawer so glyph
+				// subsetting is recorded via EncodeString.
+				drawWordEmbedded(ctx.Stream, w)
+			} else {
+				// Standard fonts show bytes in the font's own encoding
+				// (WinAnsi, or built-in for Symbol and ZapfDingbats).
+				ctx.Stream.ShowText(w.Font.Encode(w.Text))
+			}
 		}
 		ctx.Stream.EndText()
 		if r.tagged {

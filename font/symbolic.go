@@ -3,6 +3,8 @@
 
 package font
 
+import "unicode/utf8"
+
 // symbolicEncoding is the built-in encoding of a symbolic standard font
 // (Symbol or ZapfDingbats). These fonts are written without an /Encoding
 // entry (ISO 32000-1 §9.6.6.1), so a viewer selects glyphs through the
@@ -127,7 +129,11 @@ func (e *symbolicEncoding) runeWidth(r rune) int {
 // encodeRune); any other character the font has no glyph for becomes '?' in
 // Symbol and a space in ZapfDingbats (which has no question mark). Every
 // other standard font uses [WinAnsiEncode].
+//
+// Default-ignorable characters the font cannot encode (see
+// [IsDefaultIgnorable]) are left out rather than substituted.
 func (f *Standard) Encode(s string) string {
+	s = f.dropIgnorable(s)
 	e := f.symbolic()
 	if e == nil {
 		return WinAnsiEncode(s)
@@ -140,16 +146,55 @@ func (f *Standard) Encode(s string) string {
 	return string(buf)
 }
 
+// encodesRune reports whether r has a code in the font's own encoding.
+func (f *Standard) encodesRune(r rune) bool {
+	e := f.symbolic()
+	if e == nil {
+		return CanEncodeWinAnsiRune(r)
+	}
+	_, ok := e.encodeRune(r)
+	return ok
+}
+
+// isDroppedIgnorable reports whether r is a default-ignorable character
+// the font has no code for, which Encode leaves out and MeasureString
+// measures as zero width.
+func (f *Standard) isDroppedIgnorable(r rune) bool {
+	return IsDefaultIgnorable(r) && !f.encodesRune(r)
+}
+
+// dropIgnorable returns s without the characters isDroppedIgnorable
+// reports, or s itself when it holds none.
+func (f *Standard) dropIgnorable(s string) string {
+	keep := -1
+	for i, r := range s {
+		if f.isDroppedIgnorable(r) {
+			keep = i
+			break
+		}
+	}
+	if keep < 0 {
+		return s
+	}
+	buf := make([]byte, 0, len(s))
+	buf = append(buf, s[:keep]...)
+	for _, r := range s[keep:] {
+		if !f.isDroppedIgnorable(r) {
+			buf = utf8.AppendRune(buf, r)
+		}
+	}
+	return string(buf)
+}
+
 // CanEncode reports whether every character in s survives [Standard.Encode]
 // without substitution. It is the font-aware counterpart of
 // [CanEncodeWinAnsi], used to decide when text needs a fallback font.
+//
+// Default-ignorable characters count as encodable: Encode leaves them out
+// and nothing is lost, so they never call for a fallback font.
 func (f *Standard) CanEncode(s string) bool {
-	e := f.symbolic()
-	if e == nil {
-		return CanEncodeWinAnsi(s)
-	}
 	for _, r := range s {
-		if _, ok := e.encodeRune(r); !ok {
+		if !f.CanEncodeRune(r) {
 			return false
 		}
 	}
@@ -158,13 +203,9 @@ func (f *Standard) CanEncode(s string) bool {
 
 // CanEncodeRune reports whether r survives [Standard.Encode] without
 // substitution. Used by the per-glyph font fallback splitter.
+// Default-ignorable characters count as encodable, as in CanEncode.
 func (f *Standard) CanEncodeRune(r rune) bool {
-	e := f.symbolic()
-	if e == nil {
-		return CanEncodeWinAnsiRune(r)
-	}
-	_, ok := e.encodeRune(r)
-	return ok
+	return f.encodesRune(r) || IsDefaultIgnorable(r)
 }
 
 // StandardFontBuiltinEncoding returns the code → Unicode table of the

@@ -4,6 +4,7 @@
 package layout
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -92,6 +93,25 @@ type Cell struct {
 	hintW        float64    // CSS width hint in points (0 = not set)
 	hintWUnit    *UnitValue // lazy width hint (overrides hintW when set; resolved at layout time)
 	borderRadius [4]float64 // corner radii [TL, TR, BR, BL] (points, 0 = sharp)
+
+	// contentH memoizes the height content consumes at width contentHAt.
+	// A table split across pages hands its remaining rows, with these
+	// same cells, to a continuation table that measures them again on
+	// every page; without the memo, laying out a long table measures
+	// each cell once per page before it, which grows with the square of
+	// the row count.
+	contentH, contentHAt float64
+	contentHOK           bool
+}
+
+// contentHeight returns the height the cell's content consumes at width.
+func (c *Cell) contentHeight(width float64) float64 {
+	if !c.contentHOK || c.contentHAt != width {
+		c.contentH = measureConsumed(c.content, width)
+		c.contentHAt = width
+		c.contentHOK = true
+	}
+	return c.contentH
 }
 
 // SetWidthHint sets the CSS width hint for this cell (in points).
@@ -576,6 +596,7 @@ func (t *Table) resolveColWidthsUncached(maxWidth float64) []float64 {
 func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 	colMin := make([]float64, nCols)
 	colMax := make([]float64, nCols)
+	colHinted := make([]bool, nCols)
 
 	// First pass: measure single-column cells.
 	for _, row := range t.rows {
@@ -596,7 +617,19 @@ func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 			if maxW > colMax[col] {
 				colMax[col] = maxW
 			}
+			if cell.hasWidthHint(maxWidth) {
+				colHinted[col] = true
+			}
 			col++
+		}
+	}
+
+	// A width on any cell of a column sets the column's width, as long as
+	// it is not below the column's minimum: the wider content of the
+	// column's other cells wraps inside it.
+	for i, hinted := range colHinted {
+		if hinted {
+			colMax[i] = colMin[i]
 		}
 	}
 
@@ -675,8 +708,9 @@ func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 		// Everything fits at max width — no wrapping.
 		copy(widths, colMax)
 	} else if totalMin >= maxWidth {
-		// Can't even fit minimums — use them and accept overflow.
-		copy(widths, colMin)
+		// The minimums do not fit: cap the widest columns so the table
+		// fits, and let their content break inside words.
+		capColumnsToFit(widths, colMin, maxWidth)
 	} else {
 		// Distribute extra space proportionally.
 		extra := maxWidth - totalMin
@@ -692,6 +726,37 @@ func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 	}
 
 	return widths
+}
+
+// capColumnsToFit sets widths to min(colMin[i], c), with the cap c chosen
+// so the widths sum to total: columns narrower than c keep their minimum
+// and only the widest ones shrink, so a single very long word does not
+// squeeze every other column. Requires sum(colMin) >= total.
+func capColumnsToFit(widths, colMin []float64, total float64) {
+	sorted := slices.Clone(colMin)
+	slices.Sort(sorted)
+	remaining := total
+	c := 0.0
+	for i, w := range sorted {
+		left := float64(len(sorted) - i)
+		if w*left >= remaining {
+			c = remaining / left
+			break
+		}
+		remaining -= w
+	}
+	for i, w := range colMin {
+		widths[i] = min(w, c)
+	}
+}
+
+// hasWidthHint reports whether cellIntrinsicWidths sizes cell by its
+// width hint rather than by its content.
+func (c *Cell) hasWidthHint(availWidth float64) bool {
+	if c.hintWUnit != nil && c.hintWUnit.Resolve(availWidth) > 0 {
+		return true
+	}
+	return c.hintW > 0
 }
 
 // cellIntrinsicWidths returns the min and max content widths for a cell,
@@ -792,104 +857,134 @@ type gridRow struct {
 
 // buildGrid converts the builder rows into a flat grid with computed sizes.
 func (t *Table) buildGrid(colWidths []float64) []gridRow {
+	grid, _ := t.buildGridUpTo(colWidths, math.Inf(1))
+	return grid
+}
+
+// buildGridUpTo is buildGrid for a layout pass whose area is limit tall.
+// Once the rows built so far are taller than limit and no rowspan is
+// open, the remaining body rows cannot be placed in this pass: they are
+// left out, the trailing footer rows are still built, and truncated is
+// true. A long table split across pages is laid out once per page, each
+// time with the rows that did not fit before, so building every
+// remaining row on each pass costs the square of the row count.
+func (t *Table) buildGridUpTo(colWidths []float64, limit float64) (grid []gridRow, truncated bool) {
 	nCols := len(colWidths)
-	// Track which cells in the grid are occupied (by rowspan from above).
-	// occupied[row][col] = true if occupied by a spanning cell from a previous row.
-	// We build this dynamically as we process rows.
-	// colOccupied tracks how many more rows each column is occupied for.
+	// colOccupied tracks how many more rows each column is occupied for
+	// by a rowspan from a previous row.
 	colOccupied := make([]int, nCols)
 
-	var grid []gridRow
+	footerStart := len(t.rows)
+	for footerStart > 0 && t.rows[footerStart-1].isFooter {
+		footerStart--
+	}
 
-	for rIdx, row := range t.rows {
-		gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter}
-		cellIdx := 0
-		col := 0
-
-		for col < nCols && cellIdx < len(row.cells) {
-			// Skip columns occupied by rowspan from above.
-			for col < nCols && colOccupied[col] > 0 {
-				colOccupied[col]--
-				col++
-			}
-			if col >= nCols {
-				break
-			}
-			if cellIdx >= len(row.cells) {
-				break
-			}
-
-			cell := row.cells[cellIdx]
-			colspan := min(cell.colspan, nCols-col)
-
-			// Rowspan clipped to the table's actual row count, so a
-			// spanning cell's true bottom edge (used by resolveBorders)
-			// is never mistaken for an earlier row.
-			rowspan := cell.rowspan
-			if rowspan < 1 {
-				rowspan = 1
-			}
-			rowSpanCount := min(rowspan, len(t.rows)-rIdx)
-
-			// Compute span width. A spanning cell also covers the
-			// border-spacing gaps between the columns it spans (CSS 2.1
-			// §17.6.1), so add (colspan-1) gaps; otherwise its box stops
-			// short of the last spanned column's right edge.
-			spanW := 0.0
-			for c := col; c < col+colspan; c++ {
-				spanW += colWidths[c]
-			}
-			if colspan > 1 {
-				spanW += float64(colspan-1) * t.effectiveSpacingH()
-			}
-
-			gr.cells = append(gr.cells, gridCell{
-				cell:         cell,
-				col:          col,
-				row:          rIdx,
-				spanWidth:    spanW,
-				colSpanCount: colspan,
-				rowSpanCount: rowSpanCount,
-			})
-
-			// Mark rowspan occupancy for future rows.
-			if cell.rowspan > 1 {
-				for c := col; c < col+colspan; c++ {
-					colOccupied[c] = cell.rowspan - 1
-				}
-			}
-
-			col += colspan
-			cellIdx++
+	sv := t.effectiveSpacingV()
+	used := 0.0
+	for rIdx := 0; rIdx < len(t.rows); rIdx++ {
+		row := t.rows[rIdx]
+		if used > limit && rIdx < footerStart && !row.isHeader && !slices.ContainsFunc(colOccupied, func(n int) bool { return n > 0 }) {
+			truncated = true
+			rIdx = footerStart - 1
+			continue
 		}
-
-		// Decrement rowspan occupancy for any remaining columns not visited.
-		for col < nCols {
-			if colOccupied[col] > 0 {
-				colOccupied[col]--
-			}
-			col++
-		}
-
-		// Compute row height: tallest cell content + padding. Rowspanning
-		// cells are excluded here so they don't inflate their starting row;
-		// their height is distributed across the spanned rows below.
-		maxH := 0.0
-		for i := range gr.cells {
-			h := t.cellContentHeight(&gr.cells[i])
-			if gr.cells[i].cell.rowspan > 1 {
-				continue
-			}
-			if h > maxH {
-				maxH = h
-			}
-		}
-		gr.height = maxH
+		gr := t.buildGridRow(row, rIdx, len(grid), colWidths, colOccupied)
 		grid = append(grid, gr)
+		used += sv + gr.height
 	}
 
 	t.resolveRowspanHeights(grid)
-	return grid
+	return grid, truncated
+}
+
+// buildGridRow builds the grid row for t.rows[rIdx], placed at grid
+// index gIdx, and advances colOccupied past it.
+func (t *Table) buildGridRow(row *Row, rIdx, gIdx int, colWidths []float64, colOccupied []int) gridRow {
+	nCols := len(colWidths)
+	gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter}
+	cellIdx := 0
+	col := 0
+
+	for col < nCols && cellIdx < len(row.cells) {
+		// Skip columns occupied by rowspan from above.
+		for col < nCols && colOccupied[col] > 0 {
+			colOccupied[col]--
+			col++
+		}
+		if col >= nCols {
+			break
+		}
+		if cellIdx >= len(row.cells) {
+			break
+		}
+
+		cell := row.cells[cellIdx]
+		colspan := min(cell.colspan, nCols-col)
+
+		// Rowspan clipped to the table's actual row count, so a
+		// spanning cell's true bottom edge (used by resolveBorders)
+		// is never mistaken for an earlier row.
+		rowspan := cell.rowspan
+		if rowspan < 1 {
+			rowspan = 1
+		}
+		rowSpanCount := min(rowspan, len(t.rows)-rIdx)
+
+		// Compute span width. A spanning cell also covers the
+		// border-spacing gaps between the columns it spans (CSS 2.1
+		// §17.6.1), so add (colspan-1) gaps; otherwise its box stops
+		// short of the last spanned column's right edge.
+		spanW := 0.0
+		for c := col; c < col+colspan; c++ {
+			spanW += colWidths[c]
+		}
+		if colspan > 1 {
+			spanW += float64(colspan-1) * t.effectiveSpacingH()
+		}
+
+		gr.cells = append(gr.cells, gridCell{
+			cell:         cell,
+			col:          col,
+			row:          gIdx,
+			spanWidth:    spanW,
+			colSpanCount: colspan,
+			rowSpanCount: rowSpanCount,
+		})
+
+		// Mark rowspan occupancy for future rows.
+		if cell.rowspan > 1 {
+			for c := col; c < col+colspan; c++ {
+				colOccupied[c] = cell.rowspan - 1
+			}
+		}
+
+		col += colspan
+		cellIdx++
+	}
+
+	// Decrement rowspan occupancy for any remaining columns not visited.
+	for col < nCols {
+		if colOccupied[col] > 0 {
+			colOccupied[col]--
+		}
+		col++
+	}
+
+	// Compute row height: tallest cell content + padding. Rowspanning
+	// cells are excluded here so they don't inflate their starting row;
+	// their height is distributed across the spanned rows below.
+	maxH := 0.0
+	for i := range gr.cells {
+		h := t.cellContentHeight(&gr.cells[i])
+		if gr.cells[i].cell.rowspan > 1 {
+			continue
+		}
+		if h > maxH {
+			maxH = h
+		}
+	}
+	gr.height = maxH
+	return gr
 }
 
 // resolveRowspanHeights computes spanHeight for every rowspanning cell once
@@ -980,7 +1075,7 @@ func (t *Table) cellContentHeight(gc *gridCell) float64 {
 
 	// Element-based cell: delegate to the Element's PlanLayout.
 	if cell.content != nil {
-		return measureConsumed(cell.content, innerWidth) + padH
+		return cell.contentHeight(innerWidth) + padH
 	}
 
 	measurer := cellTextMeasurer(cell)
@@ -1060,10 +1155,17 @@ func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
 	}
 
 	colWidths := t.resolveColWidths(area.Width)
-	grid := t.buildGrid(colWidths)
+	grid, truncated := t.buildGridUpTo(colWidths, area.Height)
 	if len(grid) == 0 {
 		return LayoutPlan{Status: LayoutFull}
 	}
+	return t.planGrid(area, colWidths, grid, truncated)
+}
+
+// planGrid is PlanLayout over a built grid. When the grid was truncated
+// and every built row fits, which buildGridUpTo's limit makes unexpected,
+// it plans again over the full grid rather than drop the rows left out.
+func (t *Table) planGrid(area LayoutArea, colWidths []float64, grid []gridRow, truncated bool) LayoutPlan {
 
 	// Apply border-collapse: resolve competing borders on shared cell edges.
 	if t.borderCollapse {
@@ -1268,6 +1370,9 @@ func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
 	}
 
 	if splitIdx >= bodyEnd {
+		if truncated {
+			return t.planGrid(area, colWidths, t.buildGrid(colWidths), false)
+		}
 		return LayoutPlan{Status: LayoutFull, Consumed: curY, Blocks: wrapBlocks(blocks, curY)}
 	}
 
