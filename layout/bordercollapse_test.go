@@ -106,7 +106,7 @@ func TestBorderCollapseRendering(t *testing.T) {
 	}
 	r.Add(tbl)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}

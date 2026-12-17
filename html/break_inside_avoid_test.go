@@ -99,7 +99,7 @@ func biRender(t *testing.T, htmlStr string) (elems []layout.Element, pages []lay
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages = r.Render()
+	pages = renderBalanced(t, r)
 	return
 }
 

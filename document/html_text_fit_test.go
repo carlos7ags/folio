@@ -35,6 +35,7 @@ func renderHTML(t *testing.T, src string, opts *html.Options) *reader.PdfReader 
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertBalancedPages(t, r)
 	return r
 }
 

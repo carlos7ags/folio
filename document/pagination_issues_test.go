@@ -39,6 +39,7 @@ func pageSpans(t *testing.T, r *reader.PdfReader, i int) []reader.TextSpan {
 	if err != nil {
 		t.Fatalf("Page(%d): %v", i, err)
 	}
+	assertBalancedPage(t, r, i)
 	spans, err := p.TextSpans()
 	if err != nil {
 		t.Fatalf("TextSpans(%d): %v", i, err)

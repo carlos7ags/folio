@@ -26,7 +26,7 @@ func TestCMYKTextRendering(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(p)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	content := string(pages[0].Stream.Bytes())
 	// Should emit "k" operator (CMYK fill), not "rg" (RGB fill).
@@ -44,7 +44,7 @@ func TestCMYKBackgroundRendering(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(p)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	content := string(pages[0].Stream.Bytes())
 	if !strings.Contains(content, " k") {
@@ -60,7 +60,7 @@ func TestCMYKDecorationRendering(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(p)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	content := string(pages[0].Stream.Bytes())
 	// Underline stroke should use CMYK operator "K".

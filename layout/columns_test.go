@@ -117,7 +117,7 @@ func TestColumnsRendererBasic(t *testing.T) {
 	cols.Add(1, NewParagraph("Right column", font.Helvetica, 12))
 
 	r.Add(cols)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -158,7 +158,7 @@ func TestColumnsWithTable(t *testing.T) {
 	cols.Add(1, NewParagraph("Right side", font.Helvetica, 12))
 
 	r.Add(cols)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -177,7 +177,7 @@ func TestColumnsAlignCenter(t *testing.T) {
 	cols.Add(1, NewParagraph("Right", font.Helvetica, 12))
 
 	r.Add(cols)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -197,7 +197,7 @@ func TestColumnsWithList(t *testing.T) {
 	cols.Add(1, NewParagraph("Right", font.Helvetica, 12))
 
 	r.Add(cols)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}

@@ -86,7 +86,7 @@ func TestDivPerCornerBorderRadius(t *testing.T) {
 	// Verify rendering doesn't panic (exercises drawRoundedBorders with per-corner).
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -102,7 +102,7 @@ func TestDivUniformBorderRadius(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -158,7 +158,7 @@ func TestDivPercentBorderRadiusRenders(t *testing.T) {
 	}
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	if pages := r.Render(); len(pages) == 0 {
+	if pages := renderBalanced(t, r); len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
 }
@@ -495,7 +495,7 @@ func TestDivBackgroundOnlyNoBorders(t *testing.T) {
 	// Should render without panic (exercises Draw closure with bg but no borders).
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -546,7 +546,7 @@ func TestDivRendersContent(t *testing.T) {
 		Add(NewParagraph("Inside the div", font.Helvetica, 12))
 
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -688,7 +688,7 @@ func TestDivOverlayPositioning(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -710,7 +710,7 @@ func TestDivBoxShadowRendered(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -731,7 +731,7 @@ func TestDivTransformRendered(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -755,7 +755,7 @@ func TestDivClearFloat(t *testing.T) {
 	r1 := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r1.Add(fl)
 	r1.Add(noClear)
-	pagesNoClear := r1.Render()
+	pagesNoClear := renderBalanced(t, r1)
 
 	// With clear.
 	fl2 := NewFloat(FloatLeft, NewParagraph("Float content here", font.Helvetica, 12))
@@ -768,7 +768,7 @@ func TestDivClearFloat(t *testing.T) {
 	r2 := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r2.Add(fl2)
 	r2.Add(cleared)
-	pagesClear := r2.Render()
+	pagesClear := renderBalanced(t, r2)
 
 	if len(pagesNoClear) == 0 || len(pagesClear) == 0 {
 		t.Fatal("expected pages from both renders")
@@ -800,7 +800,7 @@ func TestDivKeepTogetherMovesToNextPage(t *testing.T) {
 	r := NewRenderer(612, 250, Margins{Top: 20, Bottom: 20, Left: 20, Right: 20})
 	r.Add(filler)
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected ≥2 pages, got %d", len(pages))
 	}

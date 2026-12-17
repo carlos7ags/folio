@@ -56,7 +56,7 @@ func TestDashedBorderRendering(t *testing.T) {
 
 	renderer := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	renderer.Add(tbl)
-	pages := renderer.Render()
+	pages := renderBalanced(t, renderer)
 
 	content := string(pages[0].Stream.Bytes())
 	// Dashed borders use the "d" operator for dash pattern.
@@ -73,7 +73,7 @@ func TestDottedBorderRendering(t *testing.T) {
 
 	renderer := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	renderer.Add(tbl)
-	pages := renderer.Render()
+	pages := renderBalanced(t, renderer)
 
 	content := string(pages[0].Stream.Bytes())
 	// Dotted borders use round line cap (1 J) and dash pattern.
@@ -90,7 +90,7 @@ func TestDoubleBorderRendering(t *testing.T) {
 
 	renderer := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	renderer.Add(tbl)
-	pages := renderer.Render()
+	pages := renderBalanced(t, renderer)
 
 	content := string(pages[0].Stream.Bytes())
 	// Double border draws two lines, so we should see multiple strokes.
@@ -108,7 +108,7 @@ func TestNoBorderRendering(t *testing.T) {
 
 	renderer := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	renderer.Add(tbl)
-	pages := renderer.Render()
+	pages := renderBalanced(t, renderer)
 
 	content := string(pages[0].Stream.Bytes())
 	// Should have text but no border strokes (S operator in graphics context).

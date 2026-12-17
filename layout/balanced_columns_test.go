@@ -265,7 +265,7 @@ func TestBalancedColumnsRendering(t *testing.T) {
 	}
 	r.Add(BalancedColumns(2, 12, elements...))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}

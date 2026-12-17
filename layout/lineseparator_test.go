@@ -52,7 +52,7 @@ func TestLineSeparatorRendering(t *testing.T) {
 	r.Add(NewLineSeparator().SetWidth(1).SetColor(ColorRed))
 	r.Add(NewParagraph("After", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	content := string(pages[0].Stream.Bytes())
 	// Should have the separator's stroke (S operator).
 	if !strings.Contains(content, "S") {
@@ -68,7 +68,7 @@ func TestLineSeparatorDashed(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewLineSeparator().SetStyle(BorderDashed))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	content := string(pages[0].Stream.Bytes())
 	if !strings.Contains(content, " d") {
 		t.Error("dashed separator should emit dash pattern operator")

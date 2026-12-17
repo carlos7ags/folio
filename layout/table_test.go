@@ -174,7 +174,7 @@ func TestTableRendererBasic(t *testing.T) {
 	row.AddCell("World", font.Helvetica, 10)
 
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -192,7 +192,7 @@ func TestTableRendererPageBreak(t *testing.T) {
 		row.AddCell("Row data", font.Helvetica, 10)
 	}
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Errorf("expected at least 2 pages, got %d", len(pages))
 	}
@@ -214,7 +214,7 @@ func TestTableRendererHeaderRepetition(t *testing.T) {
 	}
 
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected at least 2 pages, got %d", len(pages))
 	}
@@ -807,7 +807,7 @@ func TestRendererRichTableCell(t *testing.T) {
 	row.AddCellElement(p)
 
 	rend.Add(tbl)
-	pages := rend.Render()
+	pages := renderBalanced(t, rend)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -1024,7 +1024,7 @@ func TestTableFooterRowRepeats(t *testing.T) {
 	// Very short page to force multi-page.
 	r := NewRenderer(612, 200, Margins{Top: 20, Bottom: 20, Left: 20, Right: 20})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) < 2 {
 		t.Fatalf("expected ≥2 pages, got %d", len(pages))
@@ -1070,7 +1070,7 @@ func TestTableBorderRadiusRendered(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -1097,7 +1097,7 @@ func TestTableMixedBorderRadiusRendered(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -1129,7 +1129,7 @@ func TestTableCollapseRemovesDuplicateBorders(t *testing.T) {
 
 		r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 		r.Add(tbl)
-		pages := r.Render()
+		pages := renderBalanced(t, r)
 		return pages[0].Stream.Bytes()
 	}
 
@@ -1471,7 +1471,7 @@ func TestTableRowspanTallerThanPageFallsBack(t *testing.T) {
 	// all is the anti-loop guarantee.
 	r := NewRenderer(300, 200, Margins{Top: 20, Right: 20, Bottom: 20, Left: 20})
 	r.Add(build())
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("oversized rowspan group produced no pages — content dropped or pagination looped")
 	}

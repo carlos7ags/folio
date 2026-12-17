@@ -188,7 +188,7 @@ func TestTableAutoColumnWidthsRendering(t *testing.T) {
 	row.AddCell(strings.Repeat("Long content ", 10), font.Helvetica, 10)
 	r.Add(tbl)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}

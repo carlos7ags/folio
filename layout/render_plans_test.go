@@ -13,7 +13,7 @@ import (
 func TestRenderSingleParagraph(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph("Hello World", font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -30,7 +30,7 @@ func TestRenderMultipleParagraphs(t *testing.T) {
 	r.Add(NewParagraph("Second paragraph.", font.Helvetica, 12))
 	r.Add(NewParagraph("Third paragraph.", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -42,7 +42,7 @@ func TestRenderAreaBreak(t *testing.T) {
 	r.Add(NewAreaBreak())
 	r.Add(NewParagraph("Page two", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 2 {
 		t.Fatalf("expected 2 pages, got %d", len(pages))
 	}
@@ -55,7 +55,7 @@ func TestRenderPageBreakOnOverflow(t *testing.T) {
 		r.Add(NewParagraph("This is a line of text that takes up space on the page.", font.Helvetica, 12))
 	}
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected at least 2 pages, got %d", len(pages))
 	}
@@ -69,7 +69,7 @@ func TestRenderPageBreakOnOverflow(t *testing.T) {
 
 func TestRenderEmptyDocument(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 empty page, got %d", len(pages))
@@ -81,7 +81,7 @@ func TestRenderWithHeading(t *testing.T) {
 	r.Add(NewHeading("Chapter 1", H1))
 	r.Add(NewParagraph("Body text.", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -97,7 +97,7 @@ func TestRenderTagged(t *testing.T) {
 	r.Add(NewHeading("Title", H1))
 	r.Add(NewParagraph("Body.", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -143,7 +143,7 @@ func TestTaggedTableNesting(t *testing.T) {
 	row.AddCell("B", font.Helvetica, 10)
 	r.Add(tbl)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -184,7 +184,7 @@ func TestTaggedDivNesting(t *testing.T) {
 	d.Add(NewParagraph("Inside div", font.Helvetica, 12))
 	r.Add(d)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -222,7 +222,7 @@ func TestTaggedListNesting(t *testing.T) {
 	lst.AddItem("Second item")
 	r.Add(lst)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -257,7 +257,7 @@ func TestExtGStateOnDivOpacity(t *testing.T) {
 	d.Add(NewParagraph("Semi-transparent", font.Helvetica, 12))
 	r.Add(d)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -280,7 +280,7 @@ func TestRenderLineSeparator(t *testing.T) {
 	r.Add(NewLineSeparator().SetWidth(1))
 	r.Add(NewParagraph("After", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -299,7 +299,7 @@ func TestRenderTable(t *testing.T) {
 	row.AddCell("B", font.Helvetica, 10)
 	r.Add(tbl)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -379,7 +379,7 @@ func TestRenderHeadingMultilineAtPageTop(t *testing.T) {
 	r := NewRenderer(300, 800, Margins{Top: 36, Right: 36, Bottom: 36, Left: 36})
 	r.Add(NewHeading("Globex Corporation — Platform Renewal + Expansion (FY26)", H1))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -401,7 +401,7 @@ func TestRenderSpaceBeforeSuppressedOnNewPage(t *testing.T) {
 	p := NewParagraph("Should be at top", font.Helvetica, 12).SetSpaceBefore(50)
 	r.Add(p)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -417,7 +417,7 @@ func TestRenderPartialSplit(t *testing.T) {
 	longText := strings.Repeat("This is a sentence that will repeat many times to create a very long paragraph that spans multiple pages. ", 50)
 	r.Add(NewParagraph(longText, font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected at least 2 pages for a very long paragraph, got %d", len(pages))
 	}

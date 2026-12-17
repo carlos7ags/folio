@@ -20,7 +20,7 @@ func TestMarginBoxUsesFallbackFont(t *testing.T) {
 	r.SetMarginBoxes(map[string]MarginBox{
 		"bottom-left": {Content: "Foot 中华 end", FontSize: 9, Fallback: font.NewFallback(emb)},
 	})
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	stream := string(pages[0].Stream.Bytes())
 	if strings.Contains(stream, "(Foot ?? end)") || strings.Contains(stream, "??") {
 		t.Errorf("margin box drew substitutes:\n%s", stream)

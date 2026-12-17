@@ -355,7 +355,7 @@ func TestHeadingContinuationEndToEndRender(t *testing.T) {
 			"the bookmark index",
 		H1,
 	))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("setup: expected at least 2 pages, got %d", len(pages))
 	}

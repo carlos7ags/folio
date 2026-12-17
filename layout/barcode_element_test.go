@@ -21,7 +21,7 @@ func TestBarcodeElementCode128(t *testing.T) {
 	r.Add(NewParagraph("Barcode below:", font.Helvetica, 12))
 	r.Add(NewBarcodeElement(bc, 200))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -41,7 +41,7 @@ func TestBarcodeElementQR(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewBarcodeElement(bc, 150).SetAlign(AlignCenter))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -56,7 +56,7 @@ func TestBarcodeElementEAN13(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewBarcodeElement(bc, 180).SetHeight(40))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}

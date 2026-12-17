@@ -49,7 +49,7 @@ func TestRenderContextDeadline(t *testing.T) {
 // TestRenderContextBackgroundMatchesRender confirms RenderContext with a live
 // context produces the same page count as the plain Render path.
 func TestRenderContextBackgroundMatchesRender(t *testing.T) {
-	want := newTestRenderer().Render()
+	want := renderBalanced(t, newTestRenderer())
 
 	pages, err := newTestRenderer().RenderContext(context.Background())
 	if err != nil {

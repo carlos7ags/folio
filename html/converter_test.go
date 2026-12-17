@@ -3032,7 +3032,7 @@ func TestPageBreakInsideAvoidRenderer(t *testing.T) {
 	r := layout.NewRenderer(612, 200, margins) // very short page (160pt content area)
 	r.Add(p1)
 	r.Add(div2)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	// p1 takes some space, then div2 doesn't fit and has KeepTogether.
 	// It should move to page 2 rather than splitting.
@@ -4939,7 +4939,7 @@ func TestTableCellBorderRadiusSeparate(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -5007,7 +5007,7 @@ func TestTableCellBorderRadiusCollapseStillCollapses(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -5035,7 +5035,7 @@ func TestTableCellBorderRadiusAPI(t *testing.T) {
 	// Render through full pipeline.
 	r := layout.NewRenderer(612, 792, layout.Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -8425,7 +8425,7 @@ func TestConvertTableCellBorderStyleHiddenOnly(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -9446,7 +9446,7 @@ func TestTablePercentageCellWidthInsideConstrainedFlex(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}

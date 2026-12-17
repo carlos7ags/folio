@@ -165,7 +165,7 @@ func TestTabbedLineRendering(t *testing.T) {
 	).SetSegments("Introduction", "1")
 
 	r.Add(tl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -226,7 +226,7 @@ func TestTabbedLineTOC(t *testing.T) {
 		r.Add(tl)
 	}
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}

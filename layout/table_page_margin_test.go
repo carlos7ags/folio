@@ -80,7 +80,7 @@ func TestTableRowDoesNotOverflowBottomMargin(t *testing.T) {
 			}
 			r.Add(tbl)
 
-			pages := r.Render()
+			pages := renderBalanced(t, r)
 			if len(pages) < 2 {
 				t.Fatalf("expected the table to span multiple pages, got %d", len(pages))
 			}

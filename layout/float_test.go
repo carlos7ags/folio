@@ -18,7 +18,7 @@ func TestFloatLeftBasic(t *testing.T) {
 	r.Add(NewFloat(FloatLeft, floatContent).SetMargin(10))
 	r.Add(NewParagraph("This text should wrap around the floated element on the right side.", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -35,7 +35,7 @@ func TestFloatRightBasic(t *testing.T) {
 	r.Add(NewFloat(FloatRight, floatContent).SetMargin(10))
 	r.Add(NewParagraph("This text should wrap on the left side of the right-floated element.", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -67,7 +67,7 @@ func TestFloatWithMultipleParagraphs(t *testing.T) {
 	r.Add(NewParagraph("Second paragraph also wrapping.", font.Helvetica, 12))
 	r.Add(NewParagraph("Third paragraph, float may have cleared by now.", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -77,7 +77,7 @@ func TestFloatRendersContent(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewFloat(FloatLeft, NewParagraph("Floated!", font.Helvetica, 12)))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	content := string(pages[0].Stream.Bytes())
 	// The float's content should be drawn.
 	if !strings.Contains(content, "Tj") {

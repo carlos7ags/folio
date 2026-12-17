@@ -709,7 +709,7 @@ func TestFlexColumnOverflowWithGrow(t *testing.T) {
 
 	r := NewRenderer(612, 200, Margins{Top: 20, Bottom: 20, Left: 20, Right: 20})
 	r.Add(f)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected ≥2 pages for overflowing flex column, got %d", len(pages))
 	}
@@ -732,7 +732,7 @@ func TestDivPageSplitPreservesBordersAndBackground(t *testing.T) {
 
 	r := NewRenderer(612, 200, Margins{Top: 20, Bottom: 20, Left: 20, Right: 20})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected ≥2 pages, got %d", len(pages))
 	}

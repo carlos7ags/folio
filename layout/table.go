@@ -704,10 +704,13 @@ func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 		return widths
 	}
 
-	if totalMax <= maxWidth {
+	// Percentage widths that sum to 100% add up to the available width
+	// only up to rounding, so the comparisons allow for it.
+	const tolerance = 1e-6
+	if totalMax <= maxWidth+tolerance {
 		// Everything fits at max width — no wrapping.
 		copy(widths, colMax)
-	} else if totalMin >= maxWidth {
+	} else if totalMin >= maxWidth-tolerance {
 		// The minimums do not fit: cap the widest columns so the table
 		// fits, and let their content break inside words.
 		capColumnsToFit(widths, colMin, maxWidth)
@@ -736,7 +739,9 @@ func capColumnsToFit(widths, colMin []float64, total float64) {
 	sorted := slices.Clone(colMin)
 	slices.Sort(sorted)
 	remaining := total
-	c := 0.0
+	// Rounding can leave the minimums a hair under total; no column then
+	// needs capping.
+	c := sorted[len(sorted)-1]
 	for i, w := range sorted {
 		left := float64(len(sorted) - i)
 		if w*left >= remaining {
@@ -2154,15 +2159,7 @@ func drawCellElementDirect(ctx DrawContext, gc gridCell, cellX, topY, rowHeight 
 	curY := topY - cell.padTop() - vOffset
 
 	for _, block := range plan.Blocks {
-		bx := contentX + block.X
-		by := curY - block.Y
-		if block.Draw != nil {
-			block.Draw(ctx, bx, by)
-		}
-		recordBlockLinks(ctx, block, bx, by)
-		for _, child := range block.Children {
-			drawBlockRecursive(child, bx, by, ctx)
-		}
+		drawBlockRecursive(block, contentX, curY, ctx)
 	}
 }
 

@@ -80,7 +80,7 @@ func TestParagraphEmbeddedRendering(t *testing.T) {
 	ef := loadTestTTF(t)
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraphEmbedded("Embedded font text", ef, 14))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -144,7 +144,7 @@ func TestTableCellEmbedded(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -197,7 +197,7 @@ func TestPlanLayoutBasic(t *testing.T) {
 func TestPlanLayoutRendering(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph("Custom element rendered", font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -326,7 +326,7 @@ func TestImageRendering(t *testing.T) {
 	img := testJPEG(t)
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewImageElement(img).SetSize(200, 0))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -348,7 +348,7 @@ func TestTaggedRendering(t *testing.T) {
 	r.Add(NewParagraph("Body text.", font.Helvetica, 12))
 	r.Add(NewLineSeparator())
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	tags := r.StructTags()
 
 	if len(tags) < 2 {
@@ -392,7 +392,7 @@ func TestDivPageSplit(t *testing.T) {
 	}
 	r.Add(d)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Errorf("expected div to split across pages, got %d page(s)", len(pages))
 	}
@@ -408,7 +408,7 @@ func TestTableRichCellRendering(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	content := string(pages[0].Stream.Bytes())
 	if !strings.Contains(content, "Tj") {

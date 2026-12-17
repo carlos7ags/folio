@@ -33,7 +33,7 @@ func TestIssue378ThreadTbodyBorderConflictResolved(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	stream := pages[0].Stream.Bytes()
 
 	// The header's .25pt border must win (it is the only nonzero
@@ -65,7 +65,7 @@ func TestIssue378StylePriorityWinsAtEqualWidth(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	stream := pages[0].Stream.Bytes()
 
 	// double draws two parallel strokes per edge, solid draws one. This

@@ -13,6 +13,7 @@ import (
 
 	"github.com/carlos7ags/folio/document"
 	"github.com/carlos7ags/folio/html"
+	"github.com/carlos7ags/folio/internal/pdftest"
 	"github.com/carlos7ags/folio/reader"
 )
 
@@ -47,6 +48,19 @@ func htmlRoundtrip(t *testing.T, htmlStr string, pageSize document.PageSize) ([]
 	r, err := reader.Parse(pdf)
 	if err != nil {
 		t.Fatalf("reader.Parse: %v", err)
+	}
+	for i := range r.PageCount() {
+		p, err := r.Page(i)
+		if err != nil {
+			t.Fatalf("Page(%d): %v", i, err)
+		}
+		data, err := p.ContentStream()
+		if err != nil {
+			t.Fatalf("ContentStream(%d): %v", i, err)
+		}
+		if err := pdftest.CheckGraphicsStateBalance(data); err != nil {
+			t.Errorf("page %d content stream: %v", i, err)
+		}
 	}
 	return pdf, r
 }
