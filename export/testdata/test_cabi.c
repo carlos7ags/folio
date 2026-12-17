@@ -9,8 +9,9 @@
 #include <string.h>
 #include <stdint.h>
 
-/* Use the auto-generated header from the build */
-#include "../../libfolio.h"
+/* The published header: it declares the const-qualified signatures C
+ * callers see, which the cgo-generated libfolio.h cannot express. */
+#include "../folio.h"
 
 #define ASSERT(cond, msg) do { \
     if (!(cond)) { \
@@ -1071,7 +1072,7 @@ int main(void) {
 
     /* Merge via file paths */
     const char* mergePaths[] = {"/tmp/folio_merge_a.pdf", "/tmp/folio_merge_b.pdf"};
-    uint64_t merged = folio_merge_files((char**)mergePaths, 2);
+    uint64_t merged = folio_merge_files(mergePaths, 2);
     ASSERT(merged != 0, "merge_files returns handle");
 
     rc = folio_merge_set_info(merged, "Merged PDF", "Test");
@@ -1309,7 +1310,7 @@ int main(void) {
     folio_document_free(doc);
 
     const char* manipPaths[] = {"/tmp/folio_manip_1.pdf", "/tmp/folio_manip_2.pdf", "/tmp/folio_manip_3.pdf"};
-    merged = folio_merge_files((char**)manipPaths, 3);
+    merged = folio_merge_files(manipPaths, 3);
     ASSERT(merged != 0, "merge 3 files for manipulation");
 
     int32_t pc = folio_merge_page_count(merged);
@@ -1843,7 +1844,7 @@ int main(void) {
 
     /* handle-returning path: oversized count returns a 0 handle, not a crash */
     const char* boundsPaths[1] = {"nonexistent.pdf"};
-    uint64_t mBounds = folio_merge_files((char**)boundsPaths, (1 << 20) + 1);
+    uint64_t mBounds = folio_merge_files(boundsPaths, (1 << 20) + 1);
     ASSERT(mBounds == 0, "merge_files oversized count returns 0 handle");
 
     /* ===== Stage 41: last_error copies are stable across subsequent errors ===== */
