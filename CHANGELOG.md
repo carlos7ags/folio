@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-## [0.12.0] - 2026-12-17
+## [0.11.1] - 2026-12-17
 
 Layout fidelity release: HTML tables, margins, borders, images and colours
 now follow CSS much more closely, long tables lay out in linear time, grids
