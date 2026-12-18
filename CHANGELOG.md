@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.12.0] - 2026-12-17
+
+Layout fidelity release: HTML tables, margins, borders, images and colours
+now follow CSS much more closely, long tables lay out in linear time, grids
+and tables break across pages without losing content, and signatures carry
+RFC 3161 timestamps bound to the signature value. Several long-standing
+gaps are closed and that changes existing output — read **Changed** before
+upgrading.
+
+### Changed
+
+These fixes alter how existing documents render:
+
+- **A CSS border on `<table>` no longer gives every cell a border.** It is drawn around the table only, as in browsers. For a grid, declare the border on `td`/`th` or use the `border` attribute ([#526](https://github.com/carlos7ags/folio/issues/526)).
+- **An unsized block image is drawn at its intrinsic size** (one image pixel per CSS pixel) instead of filling the line. Set `width: 100%` to keep the old size ([#498](https://github.com/carlos7ags/folio/issues/498)).
+- **`margin-left` and `margin-right` on blocks, paragraphs and `body` now move and narrow content.** They were ignored before ([#497](https://github.com/carlos7ags/folio/issues/497)).
+- **`transform: rotate()` turns the other way**: a positive angle is clockwise, as in CSS ([#508](https://github.com/carlos7ags/folio/issues/508)).
+- **Colours with a partial alpha are translucent** in text and background fills instead of opaque ([#507](https://github.com/carlos7ags/folio/issues/507)).
+- **Table cell borders take space in the separated borders model**, so rows and columns with borders are larger by the border width ([#523](https://github.com/carlos7ags/folio/issues/523)).
+- **`layout.Color` has a new `Alpha` field**: unkeyed `layout.Color{...}` literals no longer compile; use field names, `layout.RGB` or `layout.CMYK`.
+
 ### Added
 
 - **`html.Options.FallbackFonts` and `html.Options.NoSystemFonts`** — fallback fonts can be passed as parsed faces (parsed once, for example from embedded bytes, and tried in order), and the search of system font directories can be turned off so output does not depend on the host ([#521](https://github.com/carlos7ags/folio/issues/521)).
