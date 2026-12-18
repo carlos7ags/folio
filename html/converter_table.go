@@ -354,11 +354,14 @@ func (c *converter) convertTableFooterRows(n *html.Node, tbl *layout.Table, styl
 	}
 }
 
-// applyRowBreaks keeps row with the row before or after it for
-// break-before: avoid and break-after: avoid on the row.
+// applyRowBreaks applies the row's break-before and break-after: avoid
+// keeps the row with the row before or after it; a forced page break
+// starts a new page before or after it.
 func applyRowBreaks(row *layout.Row, style computedStyle) {
 	row.SetKeepWithPrevious(style.PageBreakBefore == "avoid")
 	row.SetKeepWithNext(style.PageBreakAfter == "avoid")
+	row.SetBreakBefore(style.PageBreakBefore == "always")
+	row.SetBreakAfter(style.PageBreakAfter == "always")
 }
 
 // convertTableRow processes a single <tr> and its <td>/<th> cells.

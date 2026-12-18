@@ -258,8 +258,8 @@ also takes effect on flex containers as the gap between items.
 | Property | Aliases | Accepted values | Notes |
 |---|---|---|---|
 | `orphans` | — | `<integer>` | — |
-| `page-break-after` | `break-after` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block after it, and a table row with the body row after it, unless they cannot fit on one page. |
-| `page-break-before` | `break-before` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block before it, and a table row with the body row before it, unless they cannot fit on one page. |
+| `page-break-after` | `break-after` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block after it, and a table row with the body row after it, unless they cannot fit on one page. always or page on a table body row starts a new page after the row when another body row follows. |
+| `page-break-before` | `break-before` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block before it, and a table row with the body row before it, unless they cannot fit on one page. always or page on a table body row starts a new page before the row, repeating the header rows. |
 | `page-break-inside` | `break-inside` | `avoid`, `avoid-page`, `auto` | — |
 | `widows` | — | `<integer>` | — |
 

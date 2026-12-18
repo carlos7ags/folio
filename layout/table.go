@@ -331,6 +331,25 @@ type Row struct {
 
 	keepWithPrevious bool // CSS break-before: avoid
 	keepWithNext     bool // CSS break-after: avoid
+	breakBefore      bool // CSS break-before: page
+	breakAfter       bool // CSS break-after: page
+}
+
+// SetBreakBefore starts a new page before the row (CSS break-before: page)
+// when the row is not the first body row on its page. The header rows
+// repeat on the new page. It has no effect on header and footer rows, nor
+// inside a rowspan group.
+func (r *Row) SetBreakBefore(v bool) *Row {
+	r.breakBefore = v
+	return r
+}
+
+// SetBreakAfter starts a new page after the row (CSS break-after: page)
+// when another body row follows it. It has no effect on header and footer
+// rows, nor inside a rowspan group.
+func (r *Row) SetBreakAfter(v bool) *Row {
+	r.breakAfter = v
+	return r
 }
 
 // SetKeepWithPrevious keeps the row on the same page as the body row before
@@ -959,6 +978,8 @@ type gridRow struct {
 
 	keepWithPrevious bool
 	keepWithNext     bool
+	breakBefore      bool
+	breakAfter       bool
 }
 
 // buildGrid converts the builder rows into a flat grid with computed sizes.
@@ -1007,7 +1028,7 @@ func (t *Table) buildGridUpTo(colWidths []float64, limit float64) (grid []gridRo
 // index gIdx, and advances colOccupied past it.
 func (t *Table) buildGridRow(row *Row, rIdx, gIdx int, colWidths []float64, colOccupied []int) gridRow {
 	nCols := len(colWidths)
-	gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter, keepWithPrevious: row.keepWithPrevious, keepWithNext: row.keepWithNext}
+	gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter, keepWithPrevious: row.keepWithPrevious, keepWithNext: row.keepWithNext, breakBefore: row.breakBefore, breakAfter: row.breakAfter}
 	cellIdx := 0
 	col := 0
 
@@ -1188,6 +1209,21 @@ func keepGroupStarts(grid []gridRow, spanStarts []int) []int {
 		}
 	}
 	return starts
+}
+
+// forcedBreakBefore reports whether body row i starts a new page: it or the
+// body row before it forces a page break, it is not the first body row of
+// this pass, and it does not continue a rowspan group. A forced break wins
+// over break-before/after: avoid.
+func forcedBreakBefore(grid []gridRow, spanStarts []int, i, headerRowCount int) bool {
+	if i <= headerRowCount || spanStarts[i] != i {
+		return false
+	}
+	prev, cur := grid[i-1], grid[i]
+	if prev.isHeader || prev.isFooter || cur.isHeader || cur.isFooter {
+		return false
+	}
+	return cur.breakBefore || prev.breakAfter
 }
 
 // groupExtent returns the height of the group led by row i in starts,
@@ -1384,6 +1420,11 @@ func (t *Table) planGrid(area LayoutArea, colWidths []float64, grid []gridRow, t
 		reserveH := 0.0
 		if needsFooter {
 			reserveH = footerHeight
+		}
+
+		if forcedBreakBefore(grid, groupStarts, i, headerRowCount) {
+			splitIdx = i
+			break
 		}
 
 		// Check if this row's keep group fits (reserve space for footer if
