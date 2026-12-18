@@ -251,6 +251,7 @@ func (c *converter) convertFlex(n *html.Node, style computedStyle) []layout.Elem
 				} else if d, ok := elem.(*layout.Div); ok {
 					d.SetSpaceBefore(0)
 					d.SetSpaceAfter(0)
+					d.SetHorizontalMargins(0, 0)
 				} else if p, ok := elem.(*layout.Paragraph); ok {
 					p.SetSpaceBefore(0)
 					p.SetSpaceAfter(0)

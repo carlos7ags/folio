@@ -23,6 +23,20 @@ func setFillColor(stream *content.Stream, c Color) {
 	}
 }
 
+// translucent reports whether c carries an alpha that must be applied
+// through an ExtGState.
+func (c Color) translucent() bool { return c.Alpha > 0 && c.Alpha < 1 }
+
+// setFillColorAlpha sets the fill colour and, for a translucent colour,
+// the matching fill opacity. The opacity stays in the graphics state, so
+// call it between SaveState and RestoreState.
+func setFillColorAlpha(ctx DrawContext, c Color) {
+	setFillColor(ctx.Stream, c)
+	if c.translucent() && ctx.Page != nil {
+		ctx.Stream.SetExtGState(registerOpacity(ctx.Page, c.Alpha))
+	}
+}
+
 // setStrokeColor emits the correct stroke color operator based on color space.
 func setStrokeColor(stream *content.Stream, c Color) {
 	if c.Space == ColorSpaceCMYK {
@@ -112,7 +126,7 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 				}
 
 				ctx.Stream.SaveState()
-				setFillColor(ctx.Stream, *word.BackgroundColor)
+				setFillColorAlpha(ctx, *word.BackgroundColor)
 				ctx.Stream.Rectangle(bgX, rectY, highlightW, rectH)
 				ctx.Stream.Fill()
 				ctx.Stream.RestoreState()
@@ -186,6 +200,14 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 			ctx.Stream.BeginMarkedContentActualText(word.OriginalText)
 		}
 
+		// A translucent text colour sets its opacity for this word only:
+		// q/Q may not appear inside a text object, so they wrap it.
+		wordAlpha := word.Color.translucent() && ctx.Page != nil
+		if wordAlpha {
+			ctx.Stream.SaveState()
+			ctx.Stream.SetExtGState(registerOpacity(ctx.Page, word.Color.Alpha))
+		}
+
 		ctx.Stream.BeginText()
 		resName := registerFont(ctx.Page, word)
 		ctx.Stream.SetFont(resName, word.FontSize)
@@ -204,6 +226,9 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 			ctx.Stream.SetCharSpacing(0)
 		}
 		ctx.Stream.EndText()
+		if wordAlpha {
+			ctx.Stream.RestoreState()
+		}
 
 		if emitActualText {
 			ctx.Stream.EndMarkedContent()
@@ -818,7 +843,7 @@ func drawWavyLine(stream *content.Stream, x, y, width, amplitude float64) {
 // drawBackground draws a filled rectangle behind a line.
 func drawBackground(ctx DrawContext, bg Color, x, topY, width, height float64) {
 	ctx.Stream.SaveState()
-	setFillColor(ctx.Stream, bg)
+	setFillColorAlpha(ctx, bg)
 	ctx.Stream.Rectangle(x, topY-height, width, height)
 	ctx.Stream.Fill()
 	ctx.Stream.RestoreState()

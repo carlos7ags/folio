@@ -1083,7 +1083,7 @@ func (g *Grid) makeContainerBlock(children []PlacedBlock, totalH, outerWidth flo
 			bottomY := absTopY - capturedH
 			if capturedGrid.background != nil {
 				ctx.Stream.SaveState()
-				setFillColor(ctx.Stream, *capturedGrid.background)
+				setFillColorAlpha(ctx, *capturedGrid.background)
 				ctx.Stream.Rectangle(absX, bottomY, capturedW, capturedH)
 				ctx.Stream.Fill()
 				ctx.Stream.RestoreState()

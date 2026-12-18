@@ -594,6 +594,9 @@ func drawBlockNested(block PlacedBlock, baseX, topY float64, ctx *DrawContext, t
 			Y:    pdfY,
 		})
 	}
+	for _, name := range block.AnchorNames {
+		ctx.Page.Anchors = append(ctx.Page.Anchors, AnchorInfo{Name: name, Y: pdfY})
+	}
 
 	// Draw children with nesting — parent is either this tagged block or inherited.
 	childParent := parentIdx

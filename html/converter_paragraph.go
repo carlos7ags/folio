@@ -4,6 +4,7 @@
 package html
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/carlos7ags/folio/font"
@@ -46,6 +47,26 @@ func (c *converter) convertParagraph(n *html.Node, style computedStyle) []layout
 	// Wrap in a Div if the paragraph has box-model properties.
 	needsWrapper := style.hasBorder() || style.hasPadding() || style.BackgroundColor != nil ||
 		style.Width != nil || style.MaxWidth != nil
+	ml, mr := style.MarginLeftAt(c.containerWidth), style.MarginRightAt(c.containerWidth)
+	if !needsWrapper && (ml != 0 || mr != 0) && len(elems) > 0 {
+		// Only horizontal margins: the wrapper just insets the paragraphs.
+		// It takes over their outer vertical spacing, so that the margins
+		// still collapse with the siblings of the wrapper.
+		div := layout.NewDiv()
+		for _, e := range elems {
+			div.Add(e)
+		}
+		div.SetHorizontalMargins(ml, mr)
+		if first, ok := elems[0].(*layout.Paragraph); ok {
+			div.SetSpaceBefore(first.GetSpaceBefore())
+			first.SetSpaceBefore(0)
+		}
+		if last, ok := elems[len(elems)-1].(*layout.Paragraph); ok {
+			div.SetSpaceAfter(last.GetSpaceAfter())
+			last.SetSpaceAfter(0)
+		}
+		return []layout.Element{div}
+	}
 	if needsWrapper {
 		div := layout.NewDiv()
 		for _, e := range elems {
@@ -361,6 +382,9 @@ func (c *converter) collectRunsFromNode(child *html.Node, parentStyle computedSt
 			return []layout.TextRun{{IsLineBreak: true}}
 		}
 		childStyle := c.computeElementStyle(child, parentStyle)
+		if id := getAttr(child, "id"); id != "" && childStyle.Display != "none" && !slices.Contains(c.inlineTargets, id) {
+			c.inlineTargets = append(c.inlineTargets, id)
+		}
 
 		// Images and SVGs are inline by default in HTML (replaced
 		// elements). Honor display overrides: "none" hides them,

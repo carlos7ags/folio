@@ -65,12 +65,19 @@ func (c *converter) walkChildren(n *html.Node, parentStyle computedStyle) []layo
 		if len(runs) == 0 {
 			return
 		}
+		first := len(elems)
 		for _, group := range splitRunsAtBr(runs) {
 			if len(group) == 0 {
 				continue
 			}
 			p := c.buildParagraphFromRuns(group, parentStyle)
 			appendBlock(p)
+		}
+		// Ids of inline elements in this run of inline content name the
+		// anonymous block it became. Wrapped after appendBlock, which
+		// reads the paragraph's own spacing to collapse margins.
+		if first < len(elems) {
+			elems[first] = c.claimInlineTargets(elems[first])
 		}
 	}
 
@@ -151,6 +158,19 @@ func (c *converter) isInlineFlowChild(child *html.Node, parentStyle computedStyl
 		return false
 	}
 	return false
+}
+
+// claimInlineTargets wraps e so that it is the named destination of every
+// inline element id recorded since the last claim (see collectRunsFromNode).
+// An inline box has no block of its own to carry a destination, so its id
+// resolves to the top of the block that holds it; an empty anchor that
+// produced no block resolves to the next block in the flow.
+func (c *converter) claimInlineTargets(e layout.Element) layout.Element {
+	for _, id := range c.inlineTargets {
+		e = layout.NewAnchor(e, id)
+	}
+	c.inlineTargets = c.inlineTargets[:0]
+	return e
 }
 
 // collapseMargins implements adjacent-sibling margin collapsing for
@@ -313,6 +333,11 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	// destination automatically (no caller AddNamedDest needed).
 	if id := getAttr(n, "id"); id != "" && len(elems) > 0 {
 		elems[0] = layout.NewAnchor(elems[0], id)
+	}
+	// Ids of inline elements inside this element (<span id>, an empty
+	// <a id>) that no anonymous block has claimed resolve to it.
+	if len(elems) > 0 {
+		elems[0] = c.claimInlineTargets(elems[0])
 	}
 
 	// Apply CSS bookmark-level on non-heading elements. Headings carry

@@ -296,3 +296,67 @@ func TestSubrBiasBoundaries(t *testing.T) {
 // other walker logic depends on it (it's just "any operator that
 // clears the stack").
 const t2OpHmoveto = 22
+
+// TestCharstringWalkerStemCountAcrossLocalSubrs is the reproduction of
+// issue #499: stems declared inside a subroutine count towards the masks
+// of the charstring that called it.
+func TestCharstringWalkerStemCountAcrossLocalSubrs(t *testing.T) {
+	var subr []byte
+	for i := range 14 {
+		subr = append(subr, t2Int(int64(i))...)
+	}
+	subr = append(subr, t2OpHstemhm, t2OpReturn)
+	locals := buildSubrIndex(t, [][]byte{subr, {t2OpReturn}, {t2OpReturn}})
+	walker := newCharstringWalker(nil, []*cffIndex{locals})
+
+	var charstring []byte
+	for i := range 4 {
+		charstring = append(charstring, t2Int(int64(i))...)
+	}
+	charstring = append(charstring, t2OpHstemhm)
+	charstring = append(charstring, t2Int(-107)...)
+	charstring = append(charstring, t2OpCallsubr)
+	// Two caller stems plus seven subroutine stems need two mask bytes.
+	// The low byte is also the Type 2 return opcode if read as an operator.
+	charstring = append(charstring, t2OpHintmask, 0xAA, 0x0B)
+	charstring = append(charstring, t2Int(-106)...)
+	charstring = append(charstring, t2OpCallsubr, t2OpEndchar)
+	walker.Trace(charstring, 0)
+	if !walker.LsubrReached(0, 1) {
+		t.Error("subroutine 1 is called after the two-byte mask but marked unreachable")
+	}
+	if walker.LsubrReached(0, 2) {
+		t.Error("unused subroutine 2 was marked reachable")
+	}
+}
+
+// TestCharstringWalkerOperandLeftBySubr: a subroutine may leave the
+// operand of its caller's next call on the stack.
+func TestCharstringWalkerOperandLeftBySubr(t *testing.T) {
+	gsubr := buildSubrIndex(t, [][]byte{
+		appendOps(nil, t2Int(-106), []byte{t2OpReturn}), // pushes the index of gsubr 1
+		{t2OpReturn},
+		{t2OpReturn},
+	})
+	w := newCharstringWalker(gsubr, nil)
+	w.Trace(appendOps(nil, t2Int(-107), []byte{t2OpCallgsubr, t2OpCallgsubr, t2OpEndchar}), 0)
+	if !w.GsubrReached(0) || !w.GsubrReached(1) {
+		t.Error("gsubr 0 and the gsubr it names for its caller must both be reached")
+	}
+	if w.GsubrReached(2) {
+		t.Error("unused gsubr 2 was marked reachable")
+	}
+}
+
+// TestCharstringWalkerEndcharInSubrEndsCharstring: endchar inside a
+// subroutine ends the charstring, so what follows the call is not read.
+func TestCharstringWalkerEndcharInSubrEndsCharstring(t *testing.T) {
+	gsubr := buildSubrIndex(t, [][]byte{{t2OpEndchar}, {t2OpReturn}})
+	w := newCharstringWalker(gsubr, nil)
+	cs := appendOps(nil, t2Int(-107), []byte{t2OpCallgsubr})
+	cs = appendOps(cs, t2Int(-106), []byte{t2OpCallgsubr, t2OpEndchar})
+	w.Trace(cs, 0)
+	if w.GsubrReached(1) {
+		t.Error("gsubr 1 is called after the charstring ended and must not be reached")
+	}
+}

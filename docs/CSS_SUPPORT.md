@@ -425,7 +425,7 @@ Accepted everywhere a `<color>` is expected. Output is sRGB regardless of input 
 | Function | Notes |
 |---|---|
 | `rgb()` | `rgb(R, G, B)` or `rgb(R G B)`. Components are 0-255 integers or 0-100% percentages. |
-| `rgba()` | `rgba(R, G, B, A)`. Alpha is 0-1 or 0-100%. |
+| `rgba()` | `rgba(R, G, B, A)`. Alpha is 0-1 or 0-100%. A partial alpha is applied to text and background fills; borders and other strokes are drawn opaque. |
 | `hsl()` | `hsl(H, S%, L%)`. Hue in degrees. |
 | `hsla()` | `hsla(H, S%, L%, A)`. |
 | `cmyk()` / `device-cmyk()` | `cmyk(C, M, Y, K)` with components as 0-1 or 0-100%. Folio converts to sRGB for raster compositing; the original CMYK is preserved in the PDF color space for print pipelines. |
