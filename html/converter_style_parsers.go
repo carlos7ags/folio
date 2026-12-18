@@ -74,7 +74,8 @@ func parseTransform(val string) []layout.TransformOp {
 		switch fname {
 		case "rotate":
 			if len(parts) >= 1 {
-				deg := parseAngle(parts[0])
+				// CSS Y increases downwards; PDF Y increases upwards.
+				deg := -parseAngle(parts[0])
 				ops = append(ops, layout.TransformOp{Type: "rotate", Values: [2]float64{deg, 0}})
 			}
 		case "scale":
