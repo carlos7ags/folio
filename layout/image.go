@@ -99,17 +99,18 @@ func (ie *ImageElement) SetAltText(text string) *ImageElement {
 // Layout implements Element. Returns a single Line representing the image.
 func (ie *ImageElement) Layout(maxWidth float64) []Line {
 	w, h := ie.resolveSize(maxWidth)
+	drawW, drawH := ie.paintSize(w, h)
 
 	return []Line{{
 		Width:    w,
 		Height:   h,
 		Align:    ie.align,
 		IsLast:   true,
-		imageRef: &imageLayoutRef{img: ie.img, width: w, height: h},
+		imageRef: &imageLayoutRef{img: ie.img, width: drawW, height: drawH},
 	}}
 }
 
-// resolveSize computes the rendered width and height.
+// resolveSize computes the width and height occupied in the layout.
 func (ie *ImageElement) resolveSize(maxWidth float64) (float64, float64) {
 	if ie.img == nil {
 		return 0, 0
@@ -143,23 +144,13 @@ func (ie *ImageElement) resolveSize(maxWidth float64) (float64, float64) {
 			boxW = maxWidth
 		}
 		switch ie.objectFit {
-		case "fill":
-			// Stretch to fill the box exactly (ignore aspect ratio).
+		case "fill", "cover":
+			// Both occupy the full box. Cover may paint a larger image.
 			return boxW, boxH
 		case "contain":
 			// Scale to fit entirely within the box, preserving aspect ratio.
 			iw, ih := boxW, boxW/ar
 			if ih > boxH {
-				ih = boxH
-				iw = ih * ar
-			}
-			return iw, ih
-		case "cover":
-			// Scale to fill the entire box, preserving aspect ratio (overflow cropped).
-			// For PDF, we render the full cover dimensions since we can't clip
-			// without a clip path. The image fills the box completely.
-			iw, ih := boxW, boxW/ar
-			if ih < boxH {
 				ih = boxH
 				iw = ih * ar
 			}
@@ -215,6 +206,24 @@ func (ie *ImageElement) resolveSize(maxWidth float64) (float64, float64) {
 	}
 
 	return w, h
+}
+
+func (ie *ImageElement) paintSize(w, h float64) (float64, float64) {
+	if ie.objectFit != "cover" || ie.img == nil || w < 0 || h < 0 {
+		return w, h
+	}
+	ar := ie.img.AspectRatio()
+	if ar <= 0 {
+		ar = 1
+	}
+	// Recomputing an auto dimension can round up and clip the image edge.
+	if w == h*ar || h == w/ar {
+		return w, h
+	}
+	if w/ar < h {
+		return h * ar, h
+	}
+	return w, w / ar
 }
 
 // applyMaxMinClamps applies the CSS max-* / min-* constraints to a
@@ -296,7 +305,7 @@ func (ie *ImageElement) PlanLayout(area LayoutArea) LayoutPlan {
 	}
 
 	capturedImg := ie.img
-	capturedW, capturedH := w, h
+	drawW, drawH := ie.paintSize(w, h)
 	return LayoutPlan{
 		Status:   LayoutFull,
 		Consumed: h,
@@ -309,9 +318,16 @@ func (ie *ImageElement) PlanLayout(area LayoutArea) LayoutPlan {
 			AltText: ie.altText,
 			Draw: func(ctx DrawContext, absX, absTopY float64) {
 				resName := registerImage(ctx.Page, capturedImg)
-				bottomY := absTopY - capturedH
+				bottomY := absTopY - h
 				ctx.Stream.SaveState()
-				ctx.Stream.ConcatMatrix(capturedW, 0, 0, capturedH, absX, bottomY)
+				if drawW > w || drawH > h {
+					ctx.Stream.Rectangle(absX, bottomY, w, h)
+					ctx.Stream.ClipNonZero()
+					ctx.Stream.EndPath()
+					absX += (w - drawW) / 2
+					bottomY += (h - drawH) / 2
+				}
+				ctx.Stream.ConcatMatrix(drawW, 0, 0, drawH, absX, bottomY)
 				ctx.Stream.Do(resName)
 				ctx.Stream.RestoreState()
 			},
