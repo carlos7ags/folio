@@ -10,6 +10,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/carlos7ags/folio/content"
 	folioimage "github.com/carlos7ags/folio/image"
 )
 
@@ -69,6 +70,42 @@ func TestObjectFitCover(t *testing.T) {
 	}
 	if math.Abs(w-200) > 1 {
 		t.Errorf("cover width = %.1f, want 200", w)
+	}
+}
+
+func TestObjectFitCoverClipsToBox(t *testing.T) {
+	for _, tc := range []struct {
+		image  *ImageElement
+		matrix string
+	}{
+		{NewImageElement(makeTestImage(t, 200, 100)).SetSize(100, 100), "200 0 0 100 -40 20 cm"},
+		{NewImageElement(makeTestImage(t, 100, 200)).SetSize(100, 100), "100 0 0 200 10 -30 cm"},
+		{NewImageElement(makeTestImage(t, 200, 100)).SetMinSize(200, 0), "200 0 0 100 -40 20 cm"},
+	} {
+		ie := tc.image.SetObjectFit("cover")
+		line := ie.Layout(100)[0]
+		if line.Width != 100 || line.Height != 100 {
+			t.Errorf("line size = %gx%g, want 100x100", line.Width, line.Height)
+		}
+		plan := ie.PlanLayout(LayoutArea{Width: 100, Height: 100})
+		if plan.Status != LayoutFull || plan.Consumed != 100 {
+			t.Fatal("expected image to fit in 100pt")
+		}
+		s := content.NewStream()
+		plan.Blocks[0].Draw(DrawContext{Stream: s, Page: &PageResult{}}, 10, 120)
+		if !bytes.Contains(s.Bytes(), []byte("10 20 100 100 re\nW\nn\n"+tc.matrix)) {
+			t.Errorf("expected centered image clipped to box with %s, got:\n%s", tc.matrix, s.Bytes())
+		}
+	}
+}
+
+func TestObjectFitCoverAutoWidth(t *testing.T) {
+	ie := NewImageElement(makeTestImage(t, 17, 23)).SetSize(0, 3).SetObjectFit("cover")
+	plan := ie.PlanLayout(LayoutArea{Width: 100, Height: 100})
+	s := content.NewStream()
+	plan.Blocks[0].Draw(DrawContext{Stream: s, Page: &PageResult{}}, 10, 120)
+	if bytes.Contains(s.Bytes(), []byte("W\n")) {
+		t.Errorf("auto width already preserves the aspect ratio, got:\n%s", s.Bytes())
 	}
 }
 
