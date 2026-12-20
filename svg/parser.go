@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 
@@ -273,40 +274,35 @@ func parseDimension(s string) float64 {
 
 // parseViewBox parses a viewBox attribute "minX minY width height" into a ViewBox.
 func parseViewBox(s string) ViewBox {
-	s = strings.TrimSpace(s)
-	if s == "" {
+	n, ok := viewBoxNumbers(s)
+	if !ok {
 		return ViewBox{}
-	}
-	// viewBox values can be separated by commas and/or whitespace.
-	s = strings.ReplaceAll(s, ",", " ")
-	parts := strings.Fields(s)
-	if len(parts) < 4 {
-		return ViewBox{}
-	}
-	minX, err1 := strconv.ParseFloat(parts[0], 64)
-	minY, err2 := strconv.ParseFloat(parts[1], 64)
-	width, err3 := strconv.ParseFloat(parts[2], 64)
-	height, err4 := strconv.ParseFloat(parts[3], 64)
-	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-		return ViewBox{}
-	}
-	// ViewBox with non-positive dimensions is invalid per SVG spec.
-	if width <= 0 || height <= 0 {
-		return ViewBox{
-			MinX:   minX,
-			MinY:   minY,
-			Width:  width,
-			Height: height,
-			Valid:  false,
-		}
 	}
 	return ViewBox{
-		MinX:   minX,
-		MinY:   minY,
-		Width:  width,
-		Height: height,
-		Valid:  true,
+		MinX:   n[0],
+		MinY:   n[1],
+		Width:  n[2],
+		Height: n[3],
+		// ViewBox with non-positive dimensions is invalid per SVG spec.
+		Valid: n[2] > 0 && n[3] > 0,
 	}
+}
+
+// viewBoxNumbers reads the four numbers of a viewBox attribute, separated by
+// commas and/or whitespace. ok is false if it is missing or malformed.
+func viewBoxNumbers(s string) (n [4]float64, ok bool) {
+	parts := strings.Fields(strings.ReplaceAll(s, ",", " "))
+	if len(parts) < 4 {
+		return n, false
+	}
+	for i := range n {
+		v, err := strconv.ParseFloat(parts[i], 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return [4]float64{}, false
+		}
+		n[i] = v
+	}
+	return n, true
 }
 
 // indexDefs walks the SVG tree and indexes all elements inside <defs> blocks

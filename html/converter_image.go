@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	folioimage "github.com/carlos7ags/folio/image"
@@ -103,10 +104,26 @@ func (c *converter) convertImage(n *html.Node, style computedStyle) []layout.Ele
 		ie.SetObjectFit(style.ObjectFit)
 	}
 	if style.ObjectPosition != "" {
-		ie.SetObjectPosition(style.ObjectPosition)
+		ie.SetObjectPosition(absoluteObjectPosition(style.ObjectPosition, style.FontSize))
 	}
 
 	return []layout.Element{ie}
+}
+
+// absoluteObjectPosition rewrites the lengths of an object-position value in
+// points, so that em, rem and calc() reach the layout package, which knows
+// no font size. Keywords and percentages are resolved there and stay as is.
+func absoluteObjectPosition(val string, fontSize float64) string {
+	parts := splitTopLevelFields(val)
+	for i, p := range parts {
+		if strings.Contains(p, "%") {
+			continue
+		}
+		if l := parseLength(p); l != nil {
+			parts[i] = strconv.FormatFloat(l.toPoints(0, fontSize), 'f', -1, 64) + "pt"
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // convertSVG handles inline <svg> elements.

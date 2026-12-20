@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A `transform` with several functions composes in CSS order**: `translate() rotate()` turns the box in place and then moves it. `layout.ComputeTransformMatrix` multiplied in the opposite order.
 - **`skew()`, `skewX()` and `skewY()` lean the way CSS does**, and `skew(x, y)` is one matrix instead of two successive skews.
 - **CMS signed attributes are in DER order**, as RFC 5652 requires.
+- **`object-fit: cover` crops the image to its box** instead of drawing past it and pushing down what follows, and `object-position` selects the part that shows ([#199](https://github.com/carlos7ags/folio/issues/199)).
+- **A nested `<svg>` has its own viewport**: `x`, `y`, `width`, `height`, `viewBox` and `preserveAspectRatio` apply, and content outside it is clipped unless `overflow` is `visible` ([#209](https://github.com/carlos7ags/folio/issues/209)).
 
 ## [0.11.1] - 2026-12-17
 

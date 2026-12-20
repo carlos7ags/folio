@@ -4,7 +4,7 @@
 // Package cssunit tokenizes CSS/SVG length values into a numeric value
 // and a unit suffix. It has no opinion on unit conversion — the html
 // package converts to PDF points with its own policy, and the svg
-// package treats every unit as an SVG user unit — so callers apply
+// package mostly strips units to SVG user units — so callers apply
 // their own conversion after tokenizing.
 package cssunit
 

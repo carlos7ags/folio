@@ -243,22 +243,27 @@ func renderNode(stream *content.Stream, node *Node, parentStyle Style, opts Rend
 	}
 }
 
+// renderNestedSVG renders an <svg> inside another one: it sets up the
+// viewport its x, y, width and height describe, maps its viewBox onto it
+// and clips to it unless overflow is visible.
 func renderNestedSVG(stream *content.Stream, node *Node, style Style, opts RenderOptions) {
-	x := viewportLength(node.Attrs["x"], opts.viewportWidth, 0)
-	y := viewportLength(node.Attrs["y"], opts.viewportHeight, 0)
-	w := viewportLength(node.Attrs["width"], opts.viewportWidth, opts.viewportWidth)
-	h := viewportLength(node.Attrs["height"], opts.viewportHeight, opts.viewportHeight)
+	x := viewportLength(node.Attrs["x"], opts.viewportWidth, 0, style.FontSize)
+	y := viewportLength(node.Attrs["y"], opts.viewportHeight, 0, style.FontSize)
+	w := viewportLength(node.Attrs["width"], opts.viewportWidth, opts.viewportWidth, style.FontSize)
+	h := viewportLength(node.Attrs["height"], opts.viewportHeight, opts.viewportHeight, style.FontSize)
 	if w <= 0 || h <= 0 {
 		return
 	}
 
 	opts.viewportWidth, opts.viewportHeight = w, h
 	sx, sy, tx, ty := 1.0, 1.0, x, y
-	if raw, ok := node.Attrs["viewBox"]; ok {
-		vb := parseViewBox(raw)
-		if !vb.Valid {
-			return
-		}
+	// A viewBox with a zero side disables rendering; a malformed or negative
+	// one is an error and counts as not given.
+	rawViewBox := node.Attrs["viewBox"]
+	if n, ok := viewBoxNumbers(rawViewBox); ok && min(n[2], n[3]) == 0 {
+		return
+	}
+	if vb := parseViewBox(rawViewBox); vb.Valid {
 		opts.viewportWidth, opts.viewportHeight = vb.Width, vb.Height
 		par := parsePreserveAspectRatio(node.Attrs["preserveAspectRatio"])
 		sx, sy, tx, ty = computeViewportTransform(par, w, h, vb.Width, vb.Height)
@@ -268,9 +273,11 @@ func renderNestedSVG(stream *content.Stream, node *Node, style Style, opts Rende
 	}
 
 	stream.SaveState()
-	stream.Rectangle(x, y, w, h)
-	stream.ClipNonZero()
-	stream.EndPath()
+	if !overflowVisible(node) {
+		stream.Rectangle(x, y, w, h)
+		stream.ClipNonZero()
+		stream.EndPath()
+	}
 	stream.ConcatMatrix(sx, 0, 0, sy, tx, ty)
 	for _, child := range node.Children {
 		renderNode(stream, child, style, opts)
@@ -278,13 +285,35 @@ func renderNestedSVG(stream *content.Stream, node *Node, style Style, opts Rende
 	stream.RestoreState()
 }
 
-func viewportLength(raw string, parent, def float64) float64 {
+// overflowVisible reports whether a nested <svg> lets its content show
+// outside its viewport. The initial value for it is hidden; auto shows the
+// content, as a page cannot scroll.
+func overflowVisible(node *Node) bool {
+	v := node.Attrs["overflow"]
+	if s, ok := parseInlineStyle(node.Attrs["style"])["overflow"]; ok {
+		v = s
+	}
+	v = strings.ToLower(strings.TrimSpace(v))
+	return v == "visible" || v == "auto"
+}
+
+// viewportLength resolves a length of a nested viewport to user units, one
+// per CSS pixel. A percentage is relative to parent; def is returned for a
+// missing or unparsable value. As in attrFloat, pt counts as a user unit.
+func viewportLength(raw string, parent, def, fontSize float64) float64 {
 	v, unit, ok := cssunit.Parse(raw)
 	if !ok {
 		return def
 	}
-	if unit == "%" {
+	switch unit {
+	case "%":
 		return parent * (v / 100)
+	case "em":
+		return v * fontSize
+	case "rem", "mm", "cm", "in":
+		ptPerUnit, _ := cssunit.PointsPerUnit(unit, 0)
+		ptPerPx, _ := cssunit.PointsPerUnit("px", 0)
+		return v * ptPerUnit / ptPerPx
 	}
 	return v
 }

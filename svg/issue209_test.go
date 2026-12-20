@@ -43,3 +43,44 @@ func TestNestedSVGViewport(t *testing.T) {
 		})
 	}
 }
+
+func TestNestedSVGViewportEdgeCases(t *testing.T) {
+	const rect = "0 0 10 10 re"
+	tests := []struct {
+		name, attrs, clip string // clip is empty when none is expected
+		drawn             bool
+	}{
+		{"empty viewBox", `viewBox=""`, "0 0 200 200", true},
+		{"malformed viewBox", `viewBox="bad"`, "0 0 200 200", true},
+		{"negative viewBox", `viewBox="0 0 -5 5"`, "0 0 200 200", true},
+		{"zero viewBox", `viewBox="0 0 0 5"`, "", false},
+		{"zero width", `width="0"`, "", false},
+		{"inches", `width="1in" height="0.5in"`, "0 0 96 48", true},
+		{"em", `font-size="10" width="2em" height="3em"`, "0 0 20 30", true},
+		{"rem", `width="2rem" height="1rem"`, "0 0 32 16", true},
+		{"overflow attribute", `width="5" height="5" overflow="visible"`, "", true},
+		{"overflow style", `width="5" height="5" overflow="hidden" style="overflow: visible"`, "", true},
+		{"overflow hidden", `width="5" height="5" overflow="hidden"`, "0 0 5 5", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, err := Parse(`<svg viewBox="0 0 200 200"><svg ` + tt.attrs + `><rect width="10" height="10"/></svg></svg>`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream := content.NewStream()
+			doc.Draw(stream, 0, 0, 200, 200)
+			out := string(stream.Bytes())
+			if got := strings.Contains(out, rect); got != tt.drawn {
+				t.Errorf("content drawn = %v, want %v:\n%s", got, tt.drawn, out)
+			}
+			if tt.clip == "" {
+				if strings.Contains(out, "W\n") {
+					t.Errorf("unexpected clip:\n%s", out)
+				}
+			} else if !strings.Contains(out, tt.clip+" re\nW\n") {
+				t.Errorf("want clip %q, got:\n%s", tt.clip, out)
+			}
+		})
+	}
+}

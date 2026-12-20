@@ -282,3 +282,15 @@ func TestParseLineHeight(t *testing.T) {
 		})
 	}
 }
+
+func TestAbsoluteObjectPosition(t *testing.T) {
+	for val, want := range map[string]string{
+		"top right":             "top right",
+		"25% 2em":               "25% 24pt",
+		"calc(10px + 10px) 4px": "15pt 3pt",
+	} {
+		if got := absoluteObjectPosition(val, 12); got != want {
+			t.Errorf("absoluteObjectPosition(%q) = %q, want %q", val, got, want)
+		}
+	}
+}

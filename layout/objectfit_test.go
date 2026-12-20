@@ -215,3 +215,40 @@ func TestObjectFitNotSetPreservesDefault(t *testing.T) {
 		t.Errorf("default height = %.1f, want 50", h)
 	}
 }
+
+func TestObjectPositionOfCoverImage(t *testing.T) {
+	for _, tc := range []struct {
+		pos       string
+		left, top float64
+	}{
+		{"", -50, -20},
+		{"center", -50, -20},
+		{"top", -50, 0},
+		{"bottom", -50, -40},
+		{"left", 0, -20},
+		{"right top", -100, 0},
+		{"bottom left", 0, -40},
+		{"center right", -100, -20},
+		{"25% 75%", -25, -30},
+		{"-10pt 0", -10, 0},
+		{"-20px 50%", -15, -20},
+		{"nonsense", -50, -20},
+		{"5 5", -50, -20},
+		{"1em 0", -50, -20},
+	} {
+		left, top := resolveObjectPosition(tc.pos, -100, -40)
+		if math.Abs(left-tc.left) > 1e-9 || math.Abs(top-tc.top) > 1e-9 {
+			t.Errorf("%q: offset = (%g, %g), want (%g, %g)", tc.pos, left, top, tc.left, tc.top)
+		}
+	}
+
+	// 100x200 image in a 100x100 box whose top is at y=120: its top edge
+	// stays at the top of the box, so the bottom one is 200 below.
+	ie := NewImageElement(makeTestImage(t, 100, 200)).SetSize(100, 100).SetObjectFit("cover").SetObjectPosition("top")
+	plan := ie.PlanLayout(LayoutArea{Width: 100, Height: 100})
+	s := content.NewStream()
+	plan.Blocks[0].Draw(DrawContext{Stream: s, Page: &PageResult{}}, 10, 120)
+	if !bytes.Contains(s.Bytes(), []byte("100 0 0 200 10 -80 cm")) {
+		t.Errorf("object-position: top must keep the top of the image, got:\n%s", s.Bytes())
+	}
+}

@@ -5,8 +5,10 @@ package layout
 
 import (
 	"fmt"
+	"strings"
 
 	folioimage "github.com/carlos7ags/folio/image"
+	"github.com/carlos7ags/folio/internal/cssunit"
 )
 
 // ImageElement is a layout element that places an image in the document flow.
@@ -83,7 +85,10 @@ func (ie *ImageElement) SetObjectFit(fit string) *ImageElement {
 }
 
 // SetObjectPosition sets the object-position CSS property for controlling
-// image placement within its content box.
+// image placement within its content box. It takes one or two of left,
+// right, top, bottom, center, percentages and lengths (px, pt, mm, cm, in),
+// and decides which part of an image cropped by object-fit "cover" shows.
+// Any other value, like the default, centers the image.
 func (ie *ImageElement) SetObjectPosition(pos string) *ImageElement {
 	ie.objectPosition = pos
 	return ie
@@ -208,6 +213,9 @@ func (ie *ImageElement) resolveSize(maxWidth float64) (float64, float64) {
 	return w, h
 }
 
+// paintSize returns the size the image is drawn at in a w x h box. It is the
+// box itself except for object-fit "cover", which fills the box at the
+// image's aspect ratio and so can exceed it on one axis.
 func (ie *ImageElement) paintSize(w, h float64) (float64, float64) {
 	if ie.objectFit != "cover" || ie.img == nil || w < 0 || h < 0 {
 		return w, h
@@ -224,6 +232,60 @@ func (ie *ImageElement) paintSize(w, h float64) (float64, float64) {
 		return h * ar, h
 	}
 	return w, w / ar
+}
+
+// resolveObjectPosition resolves an object-position value to the offset of
+// the image's top-left corner from that of its box. freeX and freeY are the
+// box size minus the image size, negative for a cropped image.
+func resolveObjectPosition(pos string, freeX, freeY float64) (left, top float64) {
+	x, y := "center", "center"
+	switch parts := strings.Fields(strings.ToLower(pos)); len(parts) {
+	case 1:
+		if parts[0] == "top" || parts[0] == "bottom" {
+			y = parts[0]
+		} else {
+			x = parts[0]
+		}
+	case 2:
+		x, y = parts[0], parts[1]
+		if x == "top" || x == "bottom" || y == "left" || y == "right" {
+			x, y = y, x
+		}
+	}
+	left, okX := objectPositionAxis(x, "left", "right", freeX)
+	top, okY := objectPositionAxis(y, "top", "bottom", freeY)
+	if !okX || !okY {
+		return freeX / 2, freeY / 2
+	}
+	return left, top
+}
+
+// objectPositionAxis resolves one axis of an object-position value; start
+// and end are the keywords of its two edges.
+func objectPositionAxis(s, start, end string, free float64) (float64, bool) {
+	switch s {
+	case start:
+		return 0, true
+	case "center":
+		return free / 2, true
+	case end:
+		return free, true
+	}
+	v, unit, ok := cssunit.Parse(s)
+	if !ok {
+		return 0, false
+	}
+	if unit == "%" {
+		return free * v / 100, true
+	}
+	if unit == "" {
+		return 0, v == 0 // only zero may omit its unit
+	}
+	if unit == "em" || unit == "rem" {
+		return 0, false // no font size to resolve against
+	}
+	f, ok := cssunit.PointsPerUnit(unit, 0)
+	return v * f, ok
 }
 
 // applyMaxMinClamps applies the CSS max-* / min-* constraints to a
@@ -324,8 +386,9 @@ func (ie *ImageElement) PlanLayout(area LayoutArea) LayoutPlan {
 					ctx.Stream.Rectangle(absX, bottomY, w, h)
 					ctx.Stream.ClipNonZero()
 					ctx.Stream.EndPath()
-					absX += (w - drawW) / 2
-					bottomY += (h - drawH) / 2
+					left, top := resolveObjectPosition(ie.objectPosition, w-drawW, h-drawH)
+					absX += left
+					bottomY += h - drawH - top
 				}
 				ctx.Stream.ConcatMatrix(drawW, 0, 0, drawH, absX, bottomY)
 				ctx.Stream.Do(resName)
