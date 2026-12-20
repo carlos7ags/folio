@@ -171,6 +171,19 @@ jobs:
           cc -o export/testdata/test_cabi export/testdata/test_cabi.c -L. -lfolio -Wl,-rpath,.
           ./export/testdata/test_cabi
 
+  # The main-protection ruleset requires a check named "test"; the matrix
+  # jobs report as "test (os, go)", so this one reports for all of them.
+  test-result:
+    name: test
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the test matrix
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: test "$RESULT" = success
+
   fuzz:
     runs-on: ubuntu-latest
     steps:
