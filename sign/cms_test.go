@@ -268,3 +268,28 @@ func TestSignPDF_DocumentTimestampFailure(t *testing.T) {
 		t.Fatalf("calls = %d, PDF = %d bytes, err = %v", calls, len(pdf), err)
 	}
 }
+
+// RFC 5652 requires the signed attributes in DER, whose SET OF elements are
+// in ascending order of their encodings.
+func TestBuildCMS_SignedAttributesAreDER(t *testing.T) {
+	digest := hashBytes(crypto.SHA256, []byte("PDF byte ranges"))
+	cms, err := buildCMS(digest, testSigner(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prev []byte
+	count := 0
+	for rest := timestampSignerInfo(t, cms).SignedAttrs.Bytes; len(rest) > 0; count++ {
+		var attr asn1.RawValue
+		if rest, err = asn1.Unmarshal(rest, &attr); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Compare(prev, attr.FullBytes) > 0 {
+			t.Errorf("attribute %d is out of DER order", count)
+		}
+		prev = attr.FullBytes
+	}
+	if count != 4 {
+		t.Errorf("signed attributes = %d, want 4", count)
+	}
+}

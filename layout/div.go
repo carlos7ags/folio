@@ -111,6 +111,11 @@ type Div struct {
 	// the entire Div to the next page rather than splitting it.
 	keepTogether bool
 
+	// continued marks the part of a Div carried over a page break. It
+	// paginates its content even when it clips (overflow: hidden), so a
+	// child taller than a page cannot defer forever.
+	continued bool
+
 	// keepWithNext keeps the Div with the element after it (CSS
 	// break-after: avoid, or a heading's wrapper).
 	keepWithNext bool
@@ -715,7 +720,7 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	// unbounded re-plan has positive inner height, so this cannot recurse.
 	if innerHeight <= 0 && area.AtFragmentTop && area.Height < 1e9 &&
 		d.heightUnit == nil && d.aspectRatio == 0 &&
-		d.maxHeightUnit == nil && d.maxHeight == 0 && d.overflow != "hidden" {
+		d.maxHeightUnit == nil && d.maxHeight == 0 && (d.overflow != "hidden" || d.continued) {
 		return d.PlanLayout(LayoutArea{Width: area.Width, Height: 1e9})
 	}
 
@@ -804,7 +809,7 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	// with overflow:hidden is meant to contain or clip its content, not
 	// fragment it, so the fit guard below stays off for those.
 	paginateOverflow := d.heightUnit == nil && d.aspectRatio == 0 &&
-		d.maxHeightUnit == nil && d.maxHeight == 0 && d.overflow != "hidden"
+		d.maxHeightUnit == nil && d.maxHeight == 0 && (d.overflow != "hidden" || d.continued)
 
 	// definiteFits is true when the box has a definite height and the
 	// whole box fits in the area.
@@ -1196,6 +1201,10 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			// corners become elliptical (rx=pct*w, ry=pct*h), absolute corners
 			// stay circular (rx==ry).
 			rx, ry := capturedDiv.resolvedRadii(capturedOuterW, capturedTotalH)
+			if !allFit {
+				// The bottom edge is cut straight where the box breaks.
+				rx[2], rx[3], ry[2], ry[3] = 0, 0, 0, 0
+			}
 
 			// Apply CSS transform if set.
 			if len(capturedDiv.transforms) > 0 {
@@ -1324,25 +1333,26 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	}
 
 	// Create overflow Div with remaining children.
-	overflowDiv := &Div{
-		elements:     overflowElements,
-		padding:      d.padding,
-		borders:      d.borders,
-		background:   d.background,
-		bgImage:      d.bgImage,
-		spaceAfter:   d.spaceAfter,
-		width:        d.width,
-		widthPct:     d.widthPct,
-		widthUnit:    d.widthUnit,
-		minWidth:     d.minWidth,
-		maxWidth:     d.maxWidth,
-		minWidthUnit: d.minWidthUnit,
-		maxWidthUnit: d.maxWidthUnit,
-		hCenter:      d.hCenter,
-		hRight:       d.hRight,
-		shrinkToFit:  d.shrinkToFit,
-		keepWithNext: d.keepWithNext,
-	}
+	// It starts as a copy, so it keeps every property of the box (width,
+	// alignment, opacity, clipping, radii, transform, structure tag); only
+	// what belongs to the first fragment or to the box as a whole is reset.
+	continuation := *d
+	overflowDiv := &continuation
+	overflowDiv.elements = overflowElements
+	overflowDiv.continued = true
+	overflowDiv.overlays = nil // placed once, on the first fragment
+	overflowDiv.spaceBefore = 0
+	overflowDiv.clear = ""
+	overflowDiv.keepTogether = false
+	// The first fragment already took the box's definite, minimum and
+	// maximum height; the rest is as tall as the content left.
+	overflowDiv.heightUnit = nil
+	overflowDiv.aspectRatio = 0
+	overflowDiv.minHeight, overflowDiv.minHeightUnit = 0, nil
+	overflowDiv.maxHeight, overflowDiv.maxHeightUnit = 0, nil
+	// The edge at the break is cut straight: no top border, square corners.
+	overflowDiv.borderRadius[0], overflowDiv.borderRadius[1] = 0, 0
+	overflowDiv.borderRadiusPct[0], overflowDiv.borderRadiusPct[1] = 0, 0
 	overflowDiv.borders.Top = Border{}
 	return LayoutPlan{
 		Status: LayoutPartial, Consumed: consumed, Blocks: blocks, Overflow: overflowDiv,

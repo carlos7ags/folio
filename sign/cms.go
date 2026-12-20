@@ -4,11 +4,13 @@
 package sign
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/x509"
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -59,7 +61,7 @@ func buildCMS(digest []byte, signer Signer, signingTime time.Time, tsaClient *TS
 	if tsaClient != nil {
 		tsaToken, err = tsaClient.Timestamp(hashBytes(algo.HashFunc(), sig), algo.HashFunc())
 		if err != nil {
-			return nil, fmt.Errorf("sign: TSA timestamp: %w", err)
+			return nil, fmt.Errorf("TSA timestamp: %w", err)
 		}
 	}
 
@@ -153,17 +155,20 @@ func buildSignedAttributes(digest []byte, signingTime time.Time, cert *x509.Cert
 	return attrs, nil
 }
 
-// marshalAttributes encodes attributes as a SET OF for hashing.
+// marshalAttributes encodes attributes as a SET OF for hashing. RFC 5652
+// §5.4 requires DER, which orders the elements of a SET OF by their
+// encoding; a verifier that re-encodes the attributes hashes that order.
 func marshalAttributes(attrs []attribute) ([]byte, error) {
-	var attrsDER []byte
+	encoded := make([][]byte, 0, len(attrs))
 	for _, attr := range attrs {
 		b, err := asn1.Marshal(attr)
 		if err != nil {
 			return nil, err
 		}
-		attrsDER = append(attrsDER, b...)
+		encoded = append(encoded, b)
 	}
-	return marshalSet(attrsDER), nil
+	slices.SortFunc(encoded, bytes.Compare)
+	return marshalSet(bytes.Join(encoded, nil)), nil
 }
 
 // marshalSignerInfo builds and encodes the CMS SignerInfo structure.

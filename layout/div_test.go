@@ -684,6 +684,60 @@ func TestDivOverflowKeepsHorizontalGeometry(t *testing.T) {
 	}
 }
 
+func TestDivOverflowKeepsBoxProperties(t *testing.T) {
+	d := NewDiv().SetOpacity(0.5).SetOverflow("hidden").SetMinHeight(10)
+	d.borderRadius = [4]float64{4, 4, 4, 4}
+	d.borderRadiusPct = [4]float64{0.1, 0.1, 0.1, 0.1}
+	d.transforms = []TransformOp{{Type: "scale", Values: [2]float64{0.5, 0.5}}}
+	d.structTag = "BlockQuote"
+	d.spaceBefore = 7
+	d.AddOverlay(NewParagraph("badge", font.Helvetica, 8), 0, 0, 20, false, 0)
+	d.Add(NewParagraph(strings.Repeat("long text ", 40), font.Helvetica, 12))
+
+	plan := d.PlanLayout(LayoutArea{Width: 200, Height: 60})
+	next, ok := plan.Overflow.(*Div)
+	if plan.Status != LayoutPartial || !ok {
+		t.Fatalf("expected a continuation, got %v with overflow %T", plan.Status, plan.Overflow)
+	}
+	if next.opacity != 0.5 || next.overflow != "hidden" || len(next.transforms) != 1 || next.resolveTag() != "BlockQuote" {
+		t.Errorf("continuation lost box properties: %+v", next)
+	}
+	if want := [4]float64{0, 0, 4, 4}; next.borderRadius != want {
+		t.Errorf("continuation radii = %v, want %v", next.borderRadius, want)
+	}
+	if want := [4]float64{0, 0, 0.1, 0.1}; next.borderRadiusPct != want {
+		t.Errorf("continuation percentage radii = %v, want %v", next.borderRadiusPct, want)
+	}
+	if len(next.overlays) != 0 || next.spaceBefore != 0 || next.minHeight != 0 {
+		t.Errorf("continuation repeats first-fragment properties: %+v", next)
+	}
+	if d.borderRadius[0] != 4 || len(d.elements) != 1 || d.spaceBefore != 7 {
+		t.Error("planning changed the original Div")
+	}
+}
+
+// A clipping box keeps clipping after a page break, and a child taller than
+// a page must still be placed there rather than deferred without end.
+func TestDivClippingContinuationTerminates(t *testing.T) {
+	tall := NewDiv().SetHeightUnit(Pt(2000)).SetBackground(RGB(1, 0, 0))
+	tall.SetKeepTogether(true)
+	d := NewDiv().SetOverflow("hidden").
+		Add(NewParagraph(strings.Repeat("long text ", 2000), font.Helvetica, 12)).
+		Add(tall).
+		Add(NewParagraph("after", font.Helvetica, 12))
+	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
+	r.Add(d)
+	pages := renderBalanced(t, r)
+	if len(pages) < 2 || len(pages) > 12 {
+		t.Fatalf("pages = %d, want a few", len(pages))
+	}
+	for i, p := range pages {
+		if !containsOp(p.Stream.Bytes(), "W") {
+			t.Errorf("page %d is not clipped", i+1)
+		}
+	}
+}
+
 func TestDivOverflowKeepsFollowingChildren(t *testing.T) {
 	// First child is large enough to require multiple pages, so Div must
 	// enqueue both the overflow portion and the remaining siblings.

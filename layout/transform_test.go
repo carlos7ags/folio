@@ -75,3 +75,31 @@ func TestComputeTransformMatrixMultiple(t *testing.T) {
 		t.Errorf("rotate(90)+scale(2,2): got [%f %f %f %f]", a, b, c, d)
 	}
 }
+
+// CSS applies the last function to a point first: translate() rotate()
+// turns the box in place and then moves it along the unrotated axis.
+func TestComputeTransformMatrixOrder(t *testing.T) {
+	move := TransformOp{Type: "translate", Values: [2]float64{100, 0}}
+	turn := TransformOp{Type: "rotate", Values: [2]float64{90, 0}}
+	for _, tc := range []struct {
+		name  string
+		ops   []TransformOp
+		wantE float64
+		wantF float64
+	}{
+		{"translate rotate", []TransformOp{move, turn}, 100, 0},
+		{"rotate translate", []TransformOp{turn, move}, 0, 100},
+	} {
+		_, _, _, _, e, f := ComputeTransformMatrix(tc.ops)
+		if !approxEq(e, tc.wantE, 1e-9) || !approxEq(f, tc.wantF, 1e-9) {
+			t.Errorf("%s: origin maps to (%g, %g), want (%g, %g)", tc.name, e, f, tc.wantE, tc.wantF)
+		}
+	}
+}
+
+func TestComputeTransformMatrixSkew(t *testing.T) {
+	a, b, c, d, _, _ := ComputeTransformMatrix([]TransformOp{{Type: "skew", Values: [2]float64{45, 45}}})
+	if !approxEq(a, 1, 1e-9) || !approxEq(b, 1, 1e-9) || !approxEq(c, 1, 1e-9) || !approxEq(d, 1, 1e-9) {
+		t.Errorf("skew(45, 45): got [%f %f %f %f], want [1 1 1 1]", a, b, c, d)
+	}
+}

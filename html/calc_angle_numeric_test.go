@@ -161,7 +161,8 @@ func TestCSSLengthIsDimensionless(t *testing.T) {
 
 // TestScaleAndSkewCalcResolveCorrectly is an end-to-end check on
 // parseTransform that scale/scaleX/scaleY/skew/skewX/skewY now resolve
-// calc arguments via the fixed parseAngle / parseNumericVal. Sibling
+// calc arguments via the fixed parseAngle / parseNumericVal. Skew angles
+// change sign because PDF Y points up. Sibling
 // to TestParseTransformWithCalc which covers translate/rotate.
 func TestScaleAndSkewCalcResolveCorrectly(t *testing.T) {
 	tests := []struct {
@@ -174,9 +175,11 @@ func TestScaleAndSkewCalcResolveCorrectly(t *testing.T) {
 		{"scale(calc(0.5 + 0.5))", "scale(calc(0.5 + 0.5))", "scale", 0, 1.0},
 		{"scaleX(calc(2 / 4))", "scaleX(calc(2 / 4))", "scale", 0, 0.5},
 		{"scaleY(calc(0.25 + 0.25))", "scaleY(calc(0.25 + 0.25))", "scale", 1, 0.5},
-		{"skew(calc(10deg * 2))", "skew(calc(10deg * 2))", "skewX", 0, 20},
-		{"skewX(calc(45deg / 2))", "skewX(calc(45deg / 2))", "skewX", 0, 22.5},
-		{"skewY(calc(0.5turn))", "skewY(calc(0.5turn))", "skewY", 0, 180},
+		{"skew(calc(10deg * 2))", "skew(calc(10deg * 2))", "skewX", 0, -20},
+		{"skewX(calc(45deg / 2))", "skewX(calc(45deg / 2))", "skewX", 0, -22.5},
+		{"skewY(calc(0.5turn))", "skewY(calc(0.5turn))", "skewY", 0, -180},
+		{"skew(10deg, 20deg) x", "skew(10deg, 20deg)", "skew", 0, -10},
+		{"skew(10deg, 20deg) y", "skew(10deg, 20deg)", "skew", 1, -20},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -71,10 +71,11 @@ func parseTransform(val string) []layout.TransformOp {
 			parts[i] = strings.TrimSpace(parts[i])
 		}
 
+		// CSS Y increases downwards and PDF Y upwards, so angles and
+		// vertical offsets change sign.
 		switch fname {
 		case "rotate":
 			if len(parts) >= 1 {
-				// CSS Y increases downwards; PDF Y increases upwards.
 				deg := -parseAngle(parts[0])
 				ops = append(ops, layout.TransformOp{Type: "rotate", Values: [2]float64{deg, 0}})
 			}
@@ -118,22 +119,22 @@ func parseTransform(val string) []layout.TransformOp {
 			}
 		case "skew":
 			if len(parts) >= 2 {
-				ax := parseAngle(parts[0])
-				ay := parseAngle(parts[1])
-				ops = append(ops, layout.TransformOp{Type: "skewX", Values: [2]float64{ax, 0}})
-				ops = append(ops, layout.TransformOp{Type: "skewY", Values: [2]float64{ay, 0}})
+				// One matrix: skew(x, y) is not skewX(x) followed by skewY(y).
+				ax := -parseAngle(parts[0])
+				ay := -parseAngle(parts[1])
+				ops = append(ops, layout.TransformOp{Type: "skew", Values: [2]float64{ax, ay}})
 			} else if len(parts) >= 1 {
-				ax := parseAngle(parts[0])
+				ax := -parseAngle(parts[0])
 				ops = append(ops, layout.TransformOp{Type: "skewX", Values: [2]float64{ax, 0}})
 			}
 		case "skewx":
 			if len(parts) >= 1 {
-				a := parseAngle(parts[0])
+				a := -parseAngle(parts[0])
 				ops = append(ops, layout.TransformOp{Type: "skewX", Values: [2]float64{a, 0}})
 			}
 		case "skewy":
 			if len(parts) >= 1 {
-				a := parseAngle(parts[0])
+				a := -parseAngle(parts[0])
 				ops = append(ops, layout.TransformOp{Type: "skewY", Values: [2]float64{a, 0}})
 			}
 		}

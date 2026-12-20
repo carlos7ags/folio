@@ -7,12 +7,14 @@ import "math"
 
 // TransformOp represents a single CSS transform function.
 type TransformOp struct {
-	Type   string     // "rotate", "scale", "translate", "skewX", "skewY"
+	Type   string     // "rotate", "scale", "translate", "skew", "skewX", "skewY"
 	Values [2]float64 // up to 2 parameters (e.g. scaleX, scaleY)
 }
 
-// ComputeTransformMatrix multiplies all transform operations in order
-// and returns the combined 2D affine matrix [a b c d e f].
+// ComputeTransformMatrix combines the transform operations and returns the
+// 2D affine matrix [a b c d e f]. As in CSS, each operation works in the
+// coordinate system set up by the ones before it, so the last operation is
+// applied to a point first.
 //
 // The PDF transformation matrix maps to:
 //
@@ -39,6 +41,8 @@ func ComputeTransformMatrix(ops []TransformOp) (a, b, c, d, e, f float64) {
 			tx := op.Values[0]
 			ty := op.Values[1]
 			oa, ob, oc, od, oe, of = 1, 0, 0, 1, tx, ty
+		case "skew":
+			oa, ob, oc, od, oe, of = 1, math.Tan(op.Values[1]*math.Pi/180), math.Tan(op.Values[0]*math.Pi/180), 1, 0, 0
 		case "skewX":
 			rad := op.Values[0] * math.Pi / 180
 			oa, ob, oc, od, oe, of = 1, 0, math.Tan(rad), 1, 0, 0
@@ -48,16 +52,14 @@ func ComputeTransformMatrix(ops []TransformOp) (a, b, c, d, e, f float64) {
 		default:
 			continue
 		}
-		// Multiply: result = current * op
-		// [a b 0]   [oa ob 0]
-		// [c d 0] x [oc od 0]
-		// [e f 1]   [oe of 1]
-		na := a*oa + b*oc
-		nb := a*ob + b*od
-		nc := c*oa + d*oc
-		nd := c*ob + d*od
-		ne := e*oa + f*oc + oe
-		nf := e*ob + f*od + of
+		// PDF matrices act on row vectors (p' = p x M), so the operation
+		// applied first stands on the left: result = op * current.
+		na := oa*a + ob*c
+		nb := oa*b + ob*d
+		nc := oc*a + od*c
+		nd := oc*b + od*d
+		ne := oe*a + of*c + e
+		nf := oe*b + of*d + f
 		a, b, c, d, e, f = na, nb, nc, nd, ne, nf
 	}
 	return

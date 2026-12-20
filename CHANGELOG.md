@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- **The part of a `layout.Div` that continues on the next page keeps all its box properties** — opacity, `overflow: hidden`, transform, shadows, outline, radii, relative offset and structure tag, besides the width and alignment kept since 0.11.1. Rounded corners are cut straight at the break.
+- **A `transform` with several functions composes in CSS order**: `translate() rotate()` turns the box in place and then moves it. `layout.ComputeTransformMatrix` multiplied in the opposite order.
+- **`skew()`, `skewX()` and `skewY()` lean the way CSS does**, and `skew(x, y)` is one matrix instead of two successive skews.
+- **CMS signed attributes are in DER order**, as RFC 5652 requires.
+
 ## [0.11.1] - 2026-12-17
 
 Layout fidelity release: HTML tables, margins, borders, images and colours
