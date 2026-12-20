@@ -78,6 +78,8 @@ type Div struct {
 	aspectRatio   float64    // width/height ratio (0 = not set; CSS aspect-ratio)
 	hCenter       bool       // true = horizontally center within parent (margin: auto)
 	hRight        bool       // true = right-align within parent (margin-left: auto)
+	marginLeft    float64    // space outside the left edge (CSS margin-left)
+	marginRight   float64    // space outside the right edge (CSS margin-right)
 	borderRadius  [4]float64 // corner radii [TL, TR, BR, BL] (points, 0 = sharp)
 	// Per-corner percentage radii (fraction 0..1; 0 = not a percentage).
 	// A percentage resolves its horizontal radius against the box width and
@@ -556,6 +558,11 @@ func (d *Div) Layout(maxWidth float64) []Line {
 // MinWidth implements Measurable. Returns padding + max child MinWidth,
 // or the div's own explicit width if set.
 func (d *Div) MinWidth() float64 {
+	return d.minWidthBox() + d.marginLeft + d.marginRight
+}
+
+// minWidthBox is MinWidth without the horizontal margins.
+func (d *Div) minWidthBox() float64 {
 	// Only absolute values are intrinsic. UnitPercent and UnitCalc both
 	// depend on available width and contribute 0 here.
 	if d.widthUnit != nil && d.widthUnit.Unit == UnitPoint {
@@ -581,6 +588,11 @@ func (d *Div) MinWidth() float64 {
 // MaxWidth implements Measurable. Returns padding + max child MaxWidth,
 // or the div's own explicit width if set.
 func (d *Div) MaxWidth() float64 {
+	return d.maxWidthBox() + d.marginLeft + d.marginRight
+}
+
+// maxWidthBox is MaxWidth without the horizontal margins.
+func (d *Div) maxWidthBox() float64 {
 	// Mirrors MinWidth: UnitPercent and UnitCalc are non-intrinsic.
 	if d.widthUnit != nil && d.widthUnit.Unit == UnitPoint {
 		return d.widthUnit.Value
@@ -599,8 +611,39 @@ func (d *Div) MaxWidth() float64 {
 	return maxW + d.padding.Left + d.padding.Right
 }
 
+// SetHorizontalMargins sets the space outside the left and right edges of
+// the box (CSS margin-left and margin-right), in points. The box is laid
+// out in the width that remains and moved right by the left margin. A
+// negative margin widens the box past that edge.
+func (d *Div) SetHorizontalMargins(left, right float64) *Div {
+	d.marginLeft = left
+	d.marginRight = right
+	return d
+}
+
+// planWithMargins lays the box out in the area narrowed by its horizontal
+// margins and shifts the result past the left one. The margins carry over
+// to the part that continues on the next page.
+func (d *Div) planWithMargins(area LayoutArea) LayoutPlan {
+	inner := *d
+	inner.marginLeft, inner.marginRight = 0, 0
+	narrowed := area
+	narrowed.Width = max(0, area.Width-d.marginLeft-d.marginRight)
+	plan := inner.PlanLayout(narrowed)
+	for i := range plan.Blocks {
+		plan.Blocks[i].X += d.marginLeft
+	}
+	if ov, ok := plan.Overflow.(*Div); ok {
+		ov.marginLeft, ov.marginRight = d.marginLeft, d.marginRight
+	}
+	return plan
+}
+
 // PlanLayout implements Element. A Div splits its children across pages.
 func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
+	if d.marginLeft != 0 || d.marginRight != 0 {
+		return d.planWithMargins(area)
+	}
 	effectiveWidth := area.Width
 
 	// Resolve width: prefer UnitValue (lazy), fall back to legacy fields.
@@ -615,7 +658,7 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 		// never exceed the available area. MaxWidth() already includes
 		// horizontal padding, so it yields an outer width consistent with
 		// effectiveWidth. Explicit min/max-width clamping below still runs.
-		fitContent := d.MaxWidth()
+		fitContent := d.maxWidthBox()
 		// Circular-dependency fallback: MaxWidth() deliberately treats
 		// percentage/calc-width children as non-intrinsic (they depend on
 		// the very width we are trying to compute), so it returns only this
@@ -1196,7 +1239,7 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 
 			if capturedDiv.background != nil {
 				ctx.Stream.SaveState()
-				setFillColor(ctx.Stream, *capturedDiv.background)
+				setFillColorAlpha(ctx, *capturedDiv.background)
 				if hasR {
 					ctx.Stream.RoundedRectPerCornerXY(absX, bottomY, capturedOuterW, capturedTotalH, rx, ry)
 				} else {
@@ -1250,6 +1293,13 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			ovWidth = innerWidth
 		}
 		ovPlan := ov.elem.PlanLayout(LayoutArea{Width: ovWidth, Height: totalH})
+		if ovPlan.Status == LayoutNothing {
+			// An overlay is out of the flow and never carried to another
+			// page: one that does not fit the box it is positioned in is
+			// drawn overflowing it, as an overflowing float is, rather
+			// than not at all.
+			ovPlan = ov.elem.PlanLayout(LayoutArea{Width: ovWidth, Height: 1e9})
+		}
 		for _, block := range ovPlan.Blocks {
 			if ov.rightAligned {
 				// CSS right: position from the right edge of the containing block.
@@ -1281,6 +1331,15 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 		background:   d.background,
 		bgImage:      d.bgImage,
 		spaceAfter:   d.spaceAfter,
+		width:        d.width,
+		widthPct:     d.widthPct,
+		widthUnit:    d.widthUnit,
+		minWidth:     d.minWidth,
+		maxWidth:     d.maxWidth,
+		minWidthUnit: d.minWidthUnit,
+		maxWidthUnit: d.maxWidthUnit,
+		hCenter:      d.hCenter,
+		hRight:       d.hRight,
 		shrinkToFit:  d.shrinkToFit,
 		keepWithNext: d.keepWithNext,
 	}

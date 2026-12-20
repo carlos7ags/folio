@@ -617,7 +617,7 @@ var cssProperties = []cssProperty{
 	{
 		Name: "page-break-before", Aliases: []string{"break-before"}, Category: "Pagination",
 		Values: []string{"always", "page", "avoid", "avoid-page", "auto"},
-		Notes:  "avoid keeps a block with the block before it, and a table row with the body row before it, unless they cannot fit on one page.",
+		Notes:  "avoid keeps a block with the block before it, and a table row with the body row before it, unless they cannot fit on one page. always or page on a table body row starts a new page before the row, repeating the header rows.",
 		Apply: func(s *computedStyle, value string) {
 			v := strings.TrimSpace(strings.ToLower(value))
 			switch v {
@@ -633,7 +633,7 @@ var cssProperties = []cssProperty{
 	{
 		Name: "page-break-after", Aliases: []string{"break-after"}, Category: "Pagination",
 		Values: []string{"always", "page", "avoid", "avoid-page", "auto"},
-		Notes:  "avoid keeps a block with the block after it, and a table row with the body row after it, unless they cannot fit on one page.",
+		Notes:  "avoid keeps a block with the block after it, and a table row with the body row after it, unless they cannot fit on one page. always or page on a table body row starts a new page after the row when another body row follows.",
 		Apply: func(s *computedStyle, value string) {
 			v := strings.TrimSpace(strings.ToLower(value))
 			switch v {

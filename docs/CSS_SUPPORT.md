@@ -258,8 +258,8 @@ also takes effect on flex containers as the gap between items.
 | Property | Aliases | Accepted values | Notes |
 |---|---|---|---|
 | `orphans` | — | `<integer>` | — |
-| `page-break-after` | `break-after` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block after it, and a table row with the body row after it, unless they cannot fit on one page. |
-| `page-break-before` | `break-before` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block before it, and a table row with the body row before it, unless they cannot fit on one page. |
+| `page-break-after` | `break-after` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block after it, and a table row with the body row after it, unless they cannot fit on one page. always or page on a table body row starts a new page after the row when another body row follows. |
+| `page-break-before` | `break-before` | `always`, `page`, `avoid`, `avoid-page`, `auto` | avoid keeps a block with the block before it, and a table row with the body row before it, unless they cannot fit on one page. always or page on a table body row starts a new page before the row, repeating the header rows. |
 | `page-break-inside` | `break-inside` | `avoid`, `avoid-page`, `auto` | — |
 | `widows` | — | `<integer>` | — |
 
@@ -425,7 +425,7 @@ Accepted everywhere a `<color>` is expected. Output is sRGB regardless of input 
 | Function | Notes |
 |---|---|
 | `rgb()` | `rgb(R, G, B)` or `rgb(R G B)`. Components are 0-255 integers or 0-100% percentages. |
-| `rgba()` | `rgba(R, G, B, A)`. Alpha is 0-1 or 0-100%. |
+| `rgba()` | `rgba(R, G, B, A)`. Alpha is 0-1 or 0-100%. A partial alpha is applied to text and background fills; borders and other strokes are drawn opaque. |
 | `hsl()` | `hsl(H, S%, L%)`. Hue in degrees. |
 | `hsla()` | `hsla(H, S%, L%, A)`. |
 | `cmyk()` / `device-cmyk()` | `cmyk(C, M, Y, K)` with components as 0-1 or 0-100%. Folio converts to sRGB for raster compositing; the original CMYK is preserved in the PDF color space for print pipelines. |

@@ -711,6 +711,11 @@ type converter struct {
 	// box before it with it.
 	breakBeforeAvoid bool
 
+	// inlineTargets holds the ids of inline elements seen while collecting
+	// text runs, until the block that holds them claims them as named
+	// destinations (claimInlineTargets).
+	inlineTargets []string
+
 	opts           Options
 	logger         *slog.Logger
 	rootFontSize   float64

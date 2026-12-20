@@ -54,6 +54,10 @@ type Color struct {
 	R, G, B    float64    // RGB components (0-1), used when Space == ColorSpaceRGB
 	C, M, Y, K float64    // CMYK components (0-1), used when Space == ColorSpaceCMYK
 	Space      ColorSpace // color space (default: RGB)
+	// Alpha is the opacity of a translucent colour, strictly between 0
+	// and 1. Zero (the default) and 1 both mean opaque. Text and
+	// background fills honour it; strokes are drawn opaque.
+	Alpha float64
 }
 
 // Common color constants.

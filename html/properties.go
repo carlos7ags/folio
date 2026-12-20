@@ -17,9 +17,13 @@ import (
 // parseColor parses a CSS color value into a layout.Color.
 // Supports: named colors, #RGB, #RRGGBB, #RGBA, #RRGGBBAA,
 // rgb(r,g,b), rgba(r,g,b,a), hsl(h,s%,l%), hsla(h,s%,l%,a).
-// Alpha is discarded — use parseColorAlpha when alpha is needed.
+// A translucent alpha (strictly between 0 and 1) is kept on the colour's
+// Alpha field; use parseColorAlpha to read the alpha itself.
 func parseColor(value string) (layout.Color, bool) {
-	c, _, ok := parseColorAlpha(value)
+	c, alpha, ok := parseColorAlpha(value)
+	if ok && alpha > 0 && alpha < 1 {
+		c.Alpha = alpha
+	}
 	return c, ok
 }
 

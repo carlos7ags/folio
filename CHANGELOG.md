@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.11.1] - 2026-12-17
+
+Layout fidelity release: HTML tables, margins, borders, images and colours
+now follow CSS much more closely, long tables lay out in linear time, grids
+and tables break across pages without losing content, and signatures carry
+RFC 3161 timestamps bound to the signature value. Several long-standing
+gaps are closed and that changes existing output — read **Changed** before
+upgrading.
+
+### Changed
+
+These fixes alter how existing documents render:
+
+- **A CSS border on `<table>` no longer gives every cell a border.** It is drawn around the table only, as in browsers. For a grid, declare the border on `td`/`th` or use the `border` attribute ([#526](https://github.com/carlos7ags/folio/issues/526)).
+- **An unsized block image is drawn at its intrinsic size** (one image pixel per CSS pixel) instead of filling the line. Set `width: 100%` to keep the old size ([#498](https://github.com/carlos7ags/folio/issues/498)).
+- **`margin-left` and `margin-right` on blocks, paragraphs and `body` now move and narrow content.** They were ignored before ([#497](https://github.com/carlos7ags/folio/issues/497)).
+- **`transform: rotate()` turns the other way**: a positive angle is clockwise, as in CSS ([#508](https://github.com/carlos7ags/folio/issues/508)).
+- **Colours with a partial alpha are translucent** in text and background fills instead of opaque ([#507](https://github.com/carlos7ags/folio/issues/507)).
+- **Table cell borders take space in the separated borders model**, so rows and columns with borders are larger by the border width ([#523](https://github.com/carlos7ags/folio/issues/523)).
+- **`layout.Color` has a new `Alpha` field**: unkeyed `layout.Color{...}` literals no longer compile; use field names, `layout.RGB` or `layout.CMYK`.
+
 ### Added
 
 - **`html.Options.FallbackFonts` and `html.Options.NoSystemFonts`** — fallback fonts can be passed as parsed faces (parsed once, for example from embedded bytes, and tried in order), and the search of system font directories can be turned off so output does not depend on the host ([#521](https://github.com/carlos7ags/folio/issues/521)).
@@ -14,9 +35,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`layout.TextRun.Hidden`, `layout.NewInvisible` and `layout.List.SetLastItemMarkerHidden`** — content that keeps its space and draws nothing ([#534](https://github.com/carlos7ags/folio/issues/534)).
 - **`layout.Border.Transparent`** — a border that keeps its width and paints nothing ([#535](https://github.com/carlos7ags/folio/issues/535)).
 - **`layout.Row.SetKeepWithPrevious` and `layout.Row.SetKeepWithNext`** ([#536](https://github.com/carlos7ags/folio/issues/536)).
+- **`layout.Row.SetBreakBefore` and `layout.Row.SetBreakAfter`** — a forced page break at a table row ([#538](https://github.com/carlos7ags/folio/issues/538)).
+- **`layout.Table.SetBoxBorders` and `layout.Cell.Borders`** — borders around a table as a whole ([#526](https://github.com/carlos7ags/folio/issues/526)).
+- **`layout.Color.Alpha`** — a translucent colour for text and background fills ([#507](https://github.com/carlos7ags/folio/issues/507)).
+- **`layout.Div.SetHorizontalMargins`** ([#497](https://github.com/carlos7ags/folio/issues/497)).
+- **`layout.PlacedBlock.AnchorNames`** — more than one named destination on a block ([#500](https://github.com/carlos7ags/folio/issues/500)).
 
 ### Fixed
 
+- **A grid whose first row does not fit the space left on a page moves to the next page**, a page breaks a grid only between rows no item spans, and nothing after it is drawn below the page ([#511](https://github.com/carlos7ags/folio/issues/511)).
+- **A `Div` keeps its width and horizontal alignment on the pages it continues on** ([#506](https://github.com/carlos7ags/folio/issues/506)).
+- **`transform: rotate()` turns clockwise for a positive angle**, as in CSS ([#508](https://github.com/carlos7ags/folio/issues/508)).
+- **Signature timestamps cover the signature value**, as RFC 3161 Appendix A requires, not the document digest ([#482](https://github.com/carlos7ags/folio/issues/482)).
+- **`break-before: page` and `break-after: page` on a table row start a new page**, with the header rows repeated, as do the `page-break-*` aliases; a break on the first body row or inside a rowspan is ignored ([#538](https://github.com/carlos7ags/folio/issues/538)).
+- **A CSS border on `<table>` is drawn around the table**, each side on its own, and takes space; cells no longer inherit it as a grid. Only the `border` attribute gives every cell a border. In the collapsing model a side on which the edge cells bring their own border is left to them ([#526](https://github.com/carlos7ags/folio/issues/526)).
+- **The alpha of `rgba()`, `hsla()` and `#RRGGBBAA` is applied** to text and to background fills; borders and other strokes are still opaque ([#507](https://github.com/carlos7ags/folio/issues/507)).
+- **`margin-left` and `margin-right` on blocks and paragraphs take effect**, on `body` too, and narrow the box they are on ([#497](https://github.com/carlos7ags/folio/issues/497)).
+- **An unsized block image draws at its intrinsic size**, one image pixel per CSS pixel, instead of filling the line; it still shrinks to a narrower container ([#498](https://github.com/carlos7ags/folio/issues/498)).
+- **The id of an inline element or an empty anchor is a link target**: it resolves to the block that holds it ([#500](https://github.com/carlos7ags/folio/issues/500)).
+- **`<figcaption>` and `<caption>` text uses the `@font-face` font**, so CJK captions no longer print as `?` ([#484](https://github.com/carlos7ags/folio/issues/484)).
+- **CFF subsetting keeps subroutines called after a hint mask whose width depends on stems declared in a subroutine**: the charstring walker carries the operand stack and the stem count across calls ([#499](https://github.com/carlos7ags/folio/issues/499)).
+- **`SignPDF` keeps existing form fields when the AcroForm's `/Fields` is an indirect object** ([#537](https://github.com/carlos7ags/folio/issues/537)).
 - **Table columns fit the table** — `word-break: break-all | break-word` lowers a cell's minimum width to one character, a column whose minimum still does not fit is narrowed and its words broken instead of pushing the table off the page, and a width on any cell of a column (such as its `<th>`) sets the column's width ([#513](https://github.com/carlos7ags/folio/issues/513)).
 - **A body-level `position: absolute` element is drawn on the first page**, not the last ([#514](https://github.com/carlos7ags/folio/issues/514)).
 - **A flex item is not shrunk below its min-content width**, so an amount is no longer broken mid-number ([#515](https://github.com/carlos7ags/folio/issues/515)).

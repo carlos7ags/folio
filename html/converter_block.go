@@ -79,8 +79,11 @@ func cssLengthToUnitValue(l *cssLength, containerWidth, fontSize float64) layout
 // box, not the element's own (post-Width) box.
 func (c *converter) narrowContainerWidth(style computedStyle) func() {
 	prev := c.containerWidth
+	// Horizontal margins lie outside the box: they narrow an auto-width
+	// box, and leave a box with a set width as wide as it says.
+	c.containerWidth -= style.MarginLeftAt(prev) + style.MarginRightAt(prev)
 	if style.Width != nil {
-		if w := style.Width.toPoints(c.containerWidth, style.FontSize); w > 0 {
+		if w := style.Width.toPoints(prev, style.FontSize); w > 0 {
 			c.containerWidth = w
 		}
 	}
@@ -443,6 +446,11 @@ func applyDivStyles(div *layout.Div, style computedStyle, containerWidth float64
 	}
 	if mb := style.MarginBottomAt(containerWidth); mb > 0 {
 		div.SetSpaceAfter(mb)
+	}
+	// Horizontal margins. An auto margin resolves to zero here and is
+	// handled as alignment below.
+	if ml, mr := style.MarginLeftAt(containerWidth), style.MarginRightAt(containerWidth); ml != 0 || mr != 0 {
+		div.SetHorizontalMargins(ml, mr)
 	}
 	// Horizontal alignment via auto margins.
 	if style.MarginLeftAuto && style.MarginRightAuto {
@@ -904,8 +912,10 @@ func (c *converter) convertFigure(n *html.Node, style computedStyle) []layout.El
 				continue
 			}
 			text = applyTextTransform(text, childStyle.TextTransform)
-			f := resolveFont(childStyle)
-			p := plainParagraph(text, f, nil, childStyle)
+			// Resolve the embedded (@font-face) font as every other text
+			// block does; the standard fonts alone have no CJK glyphs.
+			f, emb := c.resolveFontPair(childStyle)
+			p := plainParagraph(text, f, emb, childStyle)
 			p.SetAlign(layout.AlignCenter)
 			p.SetLeading(childStyle.LineHeight)
 			p.SetSpaceBefore(4)

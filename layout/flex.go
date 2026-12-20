@@ -1309,7 +1309,7 @@ func (f *Flex) makeContainerBlock(children []PlacedBlock, totalH, outerWidth flo
 			bottomY := absTopY - capturedH
 			if capturedFlex.background != nil {
 				ctx.Stream.SaveState()
-				setFillColor(ctx.Stream, *capturedFlex.background)
+				setFillColorAlpha(ctx, *capturedFlex.background)
 				ctx.Stream.Rectangle(absX, bottomY, capturedW, capturedH)
 				ctx.Stream.Fill()
 				ctx.Stream.RestoreState()

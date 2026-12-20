@@ -258,6 +258,9 @@ func (c *Cell) SetBorders(b CellBorders) *Cell {
 	return c
 }
 
+// Borders returns the cell's borders.
+func (c *Cell) Borders() CellBorders { return c.borders }
+
 // SetBorderRadius sets a uniform corner radius on all four corners.
 func (c *Cell) SetBorderRadius(r float64) *Cell {
 	c.borderRadius = [4]float64{r, r, r, r}
@@ -331,6 +334,25 @@ type Row struct {
 
 	keepWithPrevious bool // CSS break-before: avoid
 	keepWithNext     bool // CSS break-after: avoid
+	breakBefore      bool // CSS break-before: page
+	breakAfter       bool // CSS break-after: page
+}
+
+// SetBreakBefore starts a new page before the row (CSS break-before: page)
+// when the row is not the first body row on its page. The header rows
+// repeat on the new page. It has no effect on header and footer rows, nor
+// inside a rowspan group.
+func (r *Row) SetBreakBefore(v bool) *Row {
+	r.breakBefore = v
+	return r
+}
+
+// SetBreakAfter starts a new page after the row (CSS break-after: page)
+// when another body row follows it. It has no effect on header and footer
+// rows, nor inside a rowspan group.
+func (r *Row) SetBreakAfter(v bool) *Row {
+	r.breakAfter = v
+	return r
 }
 
 // SetKeepWithPrevious keeps the row on the same page as the body row before
@@ -410,6 +432,12 @@ type Table struct {
 	cellSpacingV   float64     // vertical spacing between cells (CSS border-spacing)
 	direction      Direction   // text direction; RTL reverses column order
 
+	// boxBorders are drawn around the table as a whole (the CSS border of
+	// the table box), outside its cells. boxContinued marks the part of a
+	// table carried to another page, whose top border was drawn already.
+	boxBorders   CellBorders
+	boxContinued bool
+
 	// resolveColWidths memo, keyed by the maxWidth it was computed at.
 	// A table spanning N pages would otherwise re-measure every cell's
 	// text on every continuation page (each continuation table contains
@@ -435,6 +463,16 @@ func (t *Table) Rows() []*Row { return t.rows }
 
 // Cells returns the row's cells in order. Provided for testing.
 func (r *Row) Cells() []*Cell { return r.cells }
+
+// SetBoxBorders sets the borders drawn around the table as a whole,
+// outside its cells, each on its own side. The borders take space: the
+// cells are laid out inside them. Where a page breaks the table, the top
+// border is drawn above the first part and the bottom border below the
+// last; the side borders run along every part.
+func (t *Table) SetBoxBorders(b CellBorders) *Table {
+	t.boxBorders = b
+	return t
+}
 
 // SetColumnWidths sets explicit column widths in points.
 // If not set, columns are distributed equally within the available width.
@@ -959,6 +997,8 @@ type gridRow struct {
 
 	keepWithPrevious bool
 	keepWithNext     bool
+	breakBefore      bool
+	breakAfter       bool
 }
 
 // buildGrid converts the builder rows into a flat grid with computed sizes.
@@ -1007,7 +1047,7 @@ func (t *Table) buildGridUpTo(colWidths []float64, limit float64) (grid []gridRo
 // index gIdx, and advances colOccupied past it.
 func (t *Table) buildGridRow(row *Row, rIdx, gIdx int, colWidths []float64, colOccupied []int) gridRow {
 	nCols := len(colWidths)
-	gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter, keepWithPrevious: row.keepWithPrevious, keepWithNext: row.keepWithNext}
+	gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter, keepWithPrevious: row.keepWithPrevious, keepWithNext: row.keepWithNext, breakBefore: row.breakBefore, breakAfter: row.breakAfter}
 	cellIdx := 0
 	col := 0
 
@@ -1190,6 +1230,21 @@ func keepGroupStarts(grid []gridRow, spanStarts []int) []int {
 	return starts
 }
 
+// forcedBreakBefore reports whether body row i starts a new page: it or the
+// body row before it forces a page break, it is not the first body row of
+// this pass, and it does not continue a rowspan group. A forced break wins
+// over break-before/after: avoid.
+func forcedBreakBefore(grid []gridRow, spanStarts []int, i, headerRowCount int) bool {
+	if i <= headerRowCount || spanStarts[i] != i {
+		return false
+	}
+	prev, cur := grid[i-1], grid[i]
+	if prev.isHeader || prev.isFooter || cur.isHeader || cur.isFooter {
+		return false
+	}
+	return cur.breakBefore || prev.breakAfter
+}
+
 // groupExtent returns the height of the group led by row i in starts,
 // counting the spacing between its rows, and the index after its last row.
 func groupExtent(grid []gridRow, starts []int, i int, sv float64) (height float64, end int) {
@@ -1289,6 +1344,58 @@ func (t *Table) Layout(maxWidth float64) []Line {
 // PlanLayout implements Element. Tables split between rows — never inside a
 // rowspan group — repeating header rows on each new page.
 func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
+	b := t.boxBorders
+	top, bottom := borderWidth(b.Top), borderWidth(b.Bottom)
+	left, right := borderWidth(b.Left), borderWidth(b.Right)
+	if t.boxContinued {
+		top = 0
+		b.Top = Border{}
+	}
+	if top == 0 && bottom == 0 && left == 0 && right == 0 {
+		return t.planCells(area)
+	}
+
+	// Lay the cells out in the room the box borders leave. The bottom
+	// border is reserved on every page: which page ends the table is not
+	// known until its rows are placed.
+	inner := area
+	inner.Width = max(0, area.Width-left-right)
+	if area.Height > 0 && area.Height < 1e9 {
+		inner.Height = max(0, area.Height-top-bottom)
+	}
+	plan := t.planCells(inner)
+	if ov, ok := plan.Overflow.(*Table); ok {
+		ov.boxContinued = true
+	}
+	if plan.Status == LayoutNothing || len(plan.Blocks) != 1 {
+		return plan
+	}
+	if plan.Status != LayoutFull {
+		bottom = 0
+		b.Bottom = Border{}
+	}
+
+	nCols := t.numCols()
+	gridW := t.totalSpacingH(nCols)
+	for _, w := range t.resolveColWidths(inner.Width) {
+		gridW += w
+	}
+	box := &plan.Blocks[0]
+	for i := range box.Children {
+		box.Children[i].X += left
+		box.Children[i].Y += top
+	}
+	box.Height += top + bottom
+	plan.Consumed += top + bottom
+	boxW, boxH := gridW+left+right, box.Height
+	box.Draw = func(ctx DrawContext, absX, absTopY float64) {
+		drawCellBordersInside(ctx.Stream, b, absX, absTopY-boxH, boxW, boxH)
+	}
+	return plan
+}
+
+// planCells is PlanLayout without the table's box borders.
+func (t *Table) planCells(area LayoutArea) LayoutPlan {
 	if area.Height <= 0 {
 		return LayoutPlan{Status: LayoutNothing}
 	}
@@ -1384,6 +1491,11 @@ func (t *Table) planGrid(area LayoutArea, colWidths []float64, grid []gridRow, t
 		reserveH := 0.0
 		if needsFooter {
 			reserveH = footerHeight
+		}
+
+		if forcedBreakBefore(grid, groupStarts, i, headerRowCount) {
+			splitIdx = i
+			break
 		}
 
 		// Check if this row's keep group fits (reserve space for footer if
@@ -1926,7 +2038,7 @@ func drawCellBordersCollapsed(stream *content.Stream, tbl *Table, grid []gridRow
 // x, y is bottom-left; w, h are dimensions; r is [TL, TR, BR, BL] radii.
 func drawBackgroundRounded(ctx DrawContext, bg Color, x, y, w, h float64, r [4]float64) {
 	ctx.Stream.SaveState()
-	setFillColor(ctx.Stream, bg)
+	setFillColorAlpha(ctx, bg)
 	ctx.Stream.RoundedRectPerCorner(x, y, w, h, r[0], r[1], r[2], r[3])
 	ctx.Stream.Fill()
 	ctx.Stream.RestoreState()
@@ -2349,6 +2461,9 @@ func recordBlockLinks(ctx DrawContext, block PlacedBlock, bx, by float64) {
 	}
 	if block.AnchorName != "" {
 		ctx.Page.Anchors = append(ctx.Page.Anchors, AnchorInfo{Name: block.AnchorName, Y: by})
+	}
+	for _, name := range block.AnchorNames {
+		ctx.Page.Anchors = append(ctx.Page.Anchors, AnchorInfo{Name: name, Y: by})
 	}
 	for _, link := range block.Links {
 		// Use the precise per-line span when the paragraph computed one,
