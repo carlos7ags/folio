@@ -29,13 +29,9 @@ func (c *converter) convertTable(n *html.Node, style computedStyle) []layout.Ele
 		borderWidth = 0.5
 	}
 
-	// Check for CSS border on the table style.
-	if style.hasBorder() {
-		borderWidth = style.BorderTopWidth
-		if borderWidth == 0 {
-			borderWidth = 0.5
-		}
-	}
+	// A CSS border on the <table> belongs to the table box: it is drawn
+	// around the table, side by side, and cells do not inherit it. Only
+	// the border attribute gives every cell a border.
 
 	// border-collapse: collapse removes duplicate borders between cells.
 	collapse := style.BorderCollapse == "collapse"
@@ -68,8 +64,8 @@ func (c *converter) convertTable(n *html.Node, style computedStyle) []layout.Ele
 			}
 			text := collectText(child)
 			if text != "" {
-				f := resolveFont(captionStyle)
-				p := layout.NewParagraph(text, f, captionStyle.FontSize)
+				f, emb := c.resolveFontPair(captionStyle)
+				p := plainParagraph(text, f, emb, captionStyle)
 				// The UA default for <caption> is center. A declaration
 				// on the caption itself outranks it, but an alignment
 				// merely inherited from an ancestor does not — so test
@@ -129,9 +125,18 @@ func (c *converter) convertTable(n *html.Node, style computedStyle) []layout.Ele
 	mb := style.MarginBottomAt(parentContainerWidth)
 	hasTableMargin := mt > 0 || mb > 0
 	hasTableWidth := style.MaxWidth != nil
+	// The table's own border is drawn by the table, around its cells; a
+	// rounded one by the wrapper below, which draws the rounded box.
+	tableBorders, hasTableBorder := tableBoxBorders(tbl, style, collapse)
+	if hasTableBorder && !style.hasBorderRadius() {
+		tbl.SetBoxBorders(tableBorders)
+	}
 	if hasTableMargin || style.BackgroundColor != nil || hasTableWidth || style.hasBorderRadius() {
 		div := layout.NewDiv()
 		div.Add(tbl)
+		if hasTableBorder && style.hasBorderRadius() {
+			div.SetBorders(tableBorders)
+		}
 		if mt > 0 {
 			div.SetSpaceBefore(mt)
 		}
@@ -155,6 +160,47 @@ func (c *converter) convertTable(n *html.Node, style computedStyle) []layout.Ele
 
 	elems = append(elems, tbl)
 	return elems
+}
+
+// tableBoxBorders returns the borders to draw around the table box for the
+// CSS border on the <table>, and whether any side is left to draw. In the
+// collapsing model a table edge shares its line with the cells along it, so
+// a side on which a cell brings its own border is left to that cell rather
+// than drawn twice.
+func tableBoxBorders(tbl *layout.Table, style computedStyle, collapse bool) (layout.CellBorders, bool) {
+	if !style.hasBorder() {
+		return layout.CellBorders{}, false
+	}
+	b := buildCellBorders(style)
+	if rows := tbl.Rows(); collapse && len(rows) > 0 {
+		var top, right, bottom, left bool
+		for _, cell := range rows[0].Cells() {
+			top = top || cell.Borders().Top.Width > 0
+		}
+		for _, cell := range rows[len(rows)-1].Cells() {
+			bottom = bottom || cell.Borders().Bottom.Width > 0
+		}
+		for _, row := range rows {
+			if cells := row.Cells(); len(cells) > 0 {
+				left = left || cells[0].Borders().Left.Width > 0
+				right = right || cells[len(cells)-1].Borders().Right.Width > 0
+			}
+		}
+		if top {
+			b.Top = layout.Border{}
+		}
+		if right {
+			b.Right = layout.Border{}
+		}
+		if bottom {
+			b.Bottom = layout.Border{}
+		}
+		if left {
+			b.Left = layout.Border{}
+		}
+	}
+	any := b.Top.Width > 0 || b.Right.Width > 0 || b.Bottom.Width > 0 || b.Left.Width > 0
+	return b, any
 }
 
 // convertCSSTable handles elements with display:table — builds a layout.Table
@@ -192,6 +238,7 @@ func (c *converter) convertCSSTable(n *html.Node, style computedStyle) []layout.
 		case "table-row":
 			anonRow = nil
 			row := tbl.AddRow()
+			applyRowBreaks(row, childStyle)
 			for cell := child.FirstChild; cell != nil; cell = cell.NextSibling {
 				if cell.Type != html.ElementNode {
 					continue
@@ -353,6 +400,16 @@ func (c *converter) convertTableFooterRows(n *html.Node, tbl *layout.Table, styl
 	}
 }
 
+// applyRowBreaks applies the row's break-before and break-after: avoid
+// keeps the row with the row before or after it; a forced page break
+// starts a new page before or after it.
+func applyRowBreaks(row *layout.Row, style computedStyle) {
+	row.SetKeepWithPrevious(style.PageBreakBefore == "avoid")
+	row.SetKeepWithNext(style.PageBreakAfter == "avoid")
+	row.SetBreakBefore(style.PageBreakBefore == "always")
+	row.SetBreakAfter(style.PageBreakAfter == "always")
+}
+
 // convertTableRow processes a single <tr> and its <td>/<th> cells.
 func (c *converter) convertTableRow(n *html.Node, tbl *layout.Table, parentStyle computedStyle, borderWidth float64, isHeader bool) {
 	kind := "body"
@@ -375,6 +432,7 @@ func (c *converter) convertTableRowKind(n *html.Node, tbl *layout.Table, parentS
 	}
 
 	rowStyle := c.computeElementStyle(n, parentStyle)
+	applyRowBreaks(row, rowStyle)
 
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
 		if child.Type != html.ElementNode {
@@ -417,11 +475,18 @@ func (c *converter) convertTableRowKind(n *html.Node, tbl *layout.Table, parentS
 		cellElems := c.walkChildren(child, cellStyle)
 
 		var cell *layout.Cell
-		switch len(cellElems) {
-		case 0:
+		switch {
+		case len(cellElems) == 0:
 			f := resolveFont(cellStyle)
 			cell = row.AddCell(" ", f, cellStyle.FontSize)
-		case 1:
+		case cellStyle.Overflow == "hidden":
+			// The cell's content is clipped to its content box.
+			div := layout.NewDiv().SetOverflow("hidden")
+			for _, e := range cellElems {
+				div.Add(e)
+			}
+			cell = row.AddCellElement(div)
+		case len(cellElems) == 1:
 			cell = row.AddCellElement(cellElems[0])
 		default:
 			div := layout.NewDiv()

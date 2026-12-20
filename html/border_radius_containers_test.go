@@ -343,7 +343,7 @@ func TestBlockquoteAccentRoundedInnerFill(t *testing.T) {
 	for _, e := range roundedElems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page (rounded)")
 	}
@@ -369,7 +369,7 @@ func TestBlockquoteAccentRoundedInnerFill(t *testing.T) {
 	for _, e := range plainElems {
 		r2.Add(e)
 	}
-	pages2 := r2.Render()
+	pages2 := renderBalanced(t, r2)
 	if len(pages2) == 0 {
 		t.Fatal("expected at least 1 page (plain)")
 	}

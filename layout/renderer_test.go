@@ -18,7 +18,7 @@ import (
 func TestRendererSingleParagraph(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph("Hello World", font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -41,7 +41,7 @@ func TestRendererPageBreak(t *testing.T) {
 		longText += "This is a test sentence that takes up some horizontal and vertical space on the page. "
 	}
 	r.Add(NewParagraph(longText, font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Errorf("expected at least 2 pages for long text, got %d", len(pages))
 	}
@@ -51,7 +51,7 @@ func TestRendererMultipleElements(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph("First paragraph.", font.Helvetica, 12))
 	r.Add(NewParagraph("Second paragraph.", font.HelveticaBold, 14))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -78,7 +78,7 @@ func TestAutoHeightWithFirstMargins(t *testing.T) {
 	r.SetFirstMargins(Margins{Top: firstTop, Right: 10, Bottom: 10, Left: 10})
 	r.Add(NewParagraph("Hello", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -138,7 +138,7 @@ func TestFirstMarginsWithExplicitPageBreaks(t *testing.T) {
 	r.Add(NewAreaBreak())
 	r.Add(NewParagraph("Page three", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 3 {
 		t.Fatalf("expected 3 pages, got %d", len(pages))
 	}
@@ -191,7 +191,7 @@ func TestEmptyFirstMarginBoxSuppressesDefault(t *testing.T) {
 	r.Add(NewAreaBreak())
 	r.Add(NewParagraph("Page two", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 2 {
 		t.Fatalf("expected 2 pages, got %d", len(pages))
 	}
@@ -217,7 +217,7 @@ func TestEmptyFirstMarginBoxSuppressesDefault(t *testing.T) {
 
 func TestRendererNoElements(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	// Even with no elements, renderer creates one blank page.
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -227,7 +227,7 @@ func TestRendererNoElements(t *testing.T) {
 func TestRendererEmptyParagraph(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph("", font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -236,7 +236,7 @@ func TestRendererEmptyParagraph(t *testing.T) {
 func TestRendererAlignCenter(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph("Hi", font.Helvetica, 12).SetAlign(AlignCenter))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -253,7 +253,7 @@ func TestRendererCustomMargins(t *testing.T) {
 	for range 50 {
 		longText += "Test sentence for margin verification. "
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	// With no elements, 1 page.
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -265,7 +265,7 @@ func TestRendererFontReuse(t *testing.T) {
 	// Two paragraphs with the same font should reuse the font resource.
 	r.Add(NewParagraph("First.", font.Helvetica, 12))
 	r.Add(NewParagraph("Second.", font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages[0].Fonts) != 1 {
 		t.Errorf("expected 1 font (reused), got %d", len(pages[0].Fonts))
 	}
@@ -289,7 +289,7 @@ func TestRendererWithImage(t *testing.T) {
 	fimg := rendererTestImage(t)
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewImageElement(fimg))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -320,7 +320,7 @@ func TestRendererWithImageReuse(t *testing.T) {
 	// Add the same image twice
 	r.Add(NewImageElement(fimg).SetSize(100, 50))
 	r.Add(NewImageElement(fimg).SetSize(200, 100))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -338,7 +338,7 @@ func TestRendererWithList(t *testing.T) {
 		AddItem("Second item").
 		AddItem("Third item")
 	r.Add(list)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -368,7 +368,7 @@ func TestRendererRightAlignment(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	p := NewParagraph("Right aligned", font.Helvetica, 12).SetAlign(AlignRight)
 	r.Add(p)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -389,7 +389,7 @@ func TestRendererWithImageCenterAlign(t *testing.T) {
 	fimg := rendererTestImage(t)
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewImageElement(fimg).SetSize(100, 50).SetAlign(AlignCenter))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -404,7 +404,7 @@ func TestRendererWithImageRightAlign(t *testing.T) {
 	fimg := rendererTestImage(t)
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewImageElement(fimg).SetSize(100, 50).SetAlign(AlignRight))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -422,7 +422,7 @@ func TestRendererWithOrderedList(t *testing.T) {
 		AddItem("Alpha").
 		AddItem("Beta")
 	r.Add(list)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -439,7 +439,7 @@ func TestRendererJustifiedText(t *testing.T) {
 	text := "This is a test of justified text that should wrap across multiple lines for proper testing."
 	p := NewParagraph(text, font.Helvetica, 12).SetAlign(AlignJustify)
 	r.Add(p)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -459,7 +459,7 @@ func TestRendererWithNestedList(t *testing.T) {
 	l.AddItem("Sibling item")
 
 	r.Add(l)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -481,7 +481,7 @@ func TestRendererAddAbsolute(t *testing.T) {
 	// Place a paragraph at an absolute position.
 	r.AddAbsolute(NewParagraph("Absolute", font.Helvetica, 10), 200, 400, 100)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -511,7 +511,7 @@ func TestRendererAddAbsoluteOnPage(t *testing.T) {
 	r.AddAbsoluteOnPage(NewParagraph("Stamp0", font.Helvetica, 10), 100, 100, 200, 0)
 	r.AddAbsoluteOnPage(NewParagraph("Stamp1", font.Helvetica, 10), 100, 100, 200, 1)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected at least 2 pages, got %d", len(pages))
 	}
@@ -537,7 +537,7 @@ func TestRendererAddAbsoluteFixedEveryPage(t *testing.T) {
 	// A fixed masthead must appear on every page.
 	r.AddAbsoluteWithOpts(NewParagraph("MASTHEAD", font.Helvetica, 14), 72, 740, 200, AbsoluteOpts{Fixed: true})
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 3 {
 		t.Fatalf("expected at least 3 pages, got %d", len(pages))
 	}
@@ -557,7 +557,7 @@ func TestRendererAddAbsoluteNonFixedLastPageOnly(t *testing.T) {
 	}
 	r.AddAbsolute(NewParagraph("ENDMARK", font.Helvetica, 14), 72, 740, 200)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 3 {
 		t.Fatalf("expected at least 3 pages, got %d", len(pages))
 	}
@@ -581,7 +581,7 @@ func TestRendererAddAbsoluteDefaultWidth(t *testing.T) {
 	// width=0 should use full content width.
 	r.AddAbsolute(NewParagraph("Full width absolute text", font.Helvetica, 10), 72, 600, 0)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -595,12 +595,12 @@ func TestRendererAddAbsoluteNoFlowImpact(t *testing.T) {
 	// Absolute elements should not affect flow layout.
 	r1 := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r1.Add(NewParagraph("Flow text", font.Helvetica, 12))
-	pagesWithout := r1.Render()
+	pagesWithout := renderBalanced(t, r1)
 
 	r2 := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r2.Add(NewParagraph("Flow text", font.Helvetica, 12))
 	r2.AddAbsolute(NewParagraph("Overlay", font.Helvetica, 10), 50, 50, 100)
-	pagesWith := r2.Render()
+	pagesWith := renderBalanced(t, r2)
 
 	// Same number of pages — absolute doesn't cause page breaks.
 	if len(pagesWithout) != len(pagesWith) {
@@ -616,7 +616,7 @@ func TestRendererAddAbsoluteInvalidPage(t *testing.T) {
 	// Page 99 doesn't exist — should be silently ignored.
 	r.AddAbsoluteOnPage(NewParagraph("Ghost", font.Helvetica, 10), 100, 100, 100, 99)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -637,7 +637,7 @@ func TestRendererAddAbsoluteWithTable(t *testing.T) {
 	row.AddCell("B", font.Helvetica, 10)
 	r.AddAbsolute(tbl, 100, 300, 200)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -654,7 +654,7 @@ func TestRendererAddAbsoluteWithList(t *testing.T) {
 	l := NewList(font.Helvetica, 10).AddItem("Absolute item")
 	r.AddAbsolute(l, 100, 400, 200)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -665,7 +665,7 @@ func TestRendererAbsoluteOnly(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.AddAbsolute(NewParagraph("Standalone", font.Helvetica, 12), 100, 500, 200)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -684,7 +684,7 @@ func TestRendererAddAbsoluteWithNestedList(t *testing.T) {
 	sub.AddItem("Child")
 	r.AddAbsolute(l, 72, 300, 200)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -703,7 +703,7 @@ func TestMarginBoxesDeterministicOutput(t *testing.T) {
 			"bottom-center": {Content: "Footer"},
 		})
 		r.Add(NewParagraph("body text", font.Helvetica, 12))
-		pages := r.Render()
+		pages := renderBalanced(t, r)
 		var buf bytes.Buffer
 		for _, p := range pages {
 			buf.Write(p.Stream.Bytes())

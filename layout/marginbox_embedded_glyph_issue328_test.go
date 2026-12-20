@@ -53,7 +53,7 @@ func renderEmbeddedMarginBox(t *testing.T, content string, emb *font.EmbeddedFon
 	r.SetMarginBoxes(map[string]MarginBox{
 		"bottom-center": {Content: content, FontSize: 9, Embedded: emb},
 	})
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least one page")
 	}

@@ -99,6 +99,11 @@ type PlacedBlock struct {
 	// named destination so <a href="#name"> links navigate here.
 	AnchorName string
 
+	// AnchorNames are further fragment identifiers that resolve to this
+	// block's top position, for a block that is the target of more than
+	// one: its own id and those of inline elements inside it.
+	AnchorNames []string
+
 	// Children are nested content blocks (e.g. lines within a paragraph,
 	// cells within a table row). The renderer draws them in order.
 	Children []PlacedBlock

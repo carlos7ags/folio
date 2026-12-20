@@ -18,7 +18,7 @@ func renderWithMarginBox(t *testing.T, box MarginBox, tagged bool) string {
 	r.SetTagged(tagged)
 	r.Add(NewParagraph("Body", font.Helvetica, 12))
 	r.SetMarginBoxes(map[string]MarginBox{"bottom-center": box})
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least one page")
 	}

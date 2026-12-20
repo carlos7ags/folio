@@ -104,11 +104,12 @@ func TestTableColspan(t *testing.T) {
 func TestTableRowHeight(t *testing.T) {
 	tbl := NewTable()
 	r := tbl.AddRow()
-	// Single word, 10pt font, 1.2 leading = 12pt + 2*4pt padding = 20pt
+	// Single word, 10pt font, 1.2 leading = 12pt + 2*4pt padding + the
+	// default 0.5pt top and bottom borders = 21pt
 	r.AddCell("Hi", font.Helvetica, 10)
 
 	lines := tbl.Layout(400)
-	expected := 10.0*1.2 + 2*4.0 // 20.0
+	expected := 10.0*1.2 + 2*4.0 + 2*0.5 // 21.0
 	if math.Abs(lines[0].Height-expected) > 0.1 {
 		t.Errorf("expected height ~%.1f, got %.3f", expected, lines[0].Height)
 	}
@@ -120,7 +121,7 @@ func TestTableCellPadding(t *testing.T) {
 	r.AddCell("Hi", font.Helvetica, 10).SetPadding(10)
 
 	lines := tbl.Layout(400)
-	expected := 10.0*1.2 + 2*10.0 // 32.0
+	expected := 10.0*1.2 + 2*10.0 + 2*0.5 // 33.0, with the default 0.5pt borders
 	if math.Abs(lines[0].Height-expected) > 0.1 {
 		t.Errorf("expected height ~%.1f, got %.3f", expected, lines[0].Height)
 	}
@@ -174,7 +175,7 @@ func TestTableRendererBasic(t *testing.T) {
 	row.AddCell("World", font.Helvetica, 10)
 
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -192,7 +193,7 @@ func TestTableRendererPageBreak(t *testing.T) {
 		row.AddCell("Row data", font.Helvetica, 10)
 	}
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Errorf("expected at least 2 pages, got %d", len(pages))
 	}
@@ -214,7 +215,7 @@ func TestTableRendererHeaderRepetition(t *testing.T) {
 	}
 
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected at least 2 pages, got %d", len(pages))
 	}
@@ -807,7 +808,7 @@ func TestRendererRichTableCell(t *testing.T) {
 	row.AddCellElement(p)
 
 	rend.Add(tbl)
-	pages := rend.Render()
+	pages := renderBalanced(t, rend)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
@@ -897,8 +898,8 @@ func TestTableCellSpacingVerticalHeight(t *testing.T) {
 		totalH += l.Height
 	}
 
-	// Without spacing, total would be ~40pt. With 3 gaps of 10pt each, ~70pt.
-	rowH := 10.0*1.2 + 2*4.0 // 20pt per row
+	// Without spacing, total would be ~42pt. With 3 gaps of 10pt each, ~72pt.
+	rowH := 10.0*1.2 + 2*4.0 + 2*0.5 // 21pt per row, with the default 0.5pt borders
 	expectedTotal := 2*rowH + 3*10.0
 	if math.Abs(totalH-expectedTotal) > 0.1 {
 		t.Errorf("expected total height ~%.1f, got %.1f", expectedTotal, totalH)
@@ -1024,7 +1025,7 @@ func TestTableFooterRowRepeats(t *testing.T) {
 	// Very short page to force multi-page.
 	r := NewRenderer(612, 200, Margins{Top: 20, Bottom: 20, Left: 20, Right: 20})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	if len(pages) < 2 {
 		t.Fatalf("expected ≥2 pages, got %d", len(pages))
@@ -1070,7 +1071,7 @@ func TestTableBorderRadiusRendered(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -1097,7 +1098,7 @@ func TestTableMixedBorderRadiusRendered(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -1129,7 +1130,7 @@ func TestTableCollapseRemovesDuplicateBorders(t *testing.T) {
 
 		r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 		r.Add(tbl)
-		pages := r.Render()
+		pages := renderBalanced(t, r)
 		return pages[0].Stream.Bytes()
 	}
 
@@ -1289,8 +1290,8 @@ func TestSpanGroupStarts(t *testing.T) {
 // buildRowspanSplitTable builds a 2-column, 12-row table: 6 plain rows,
 // then a 3-row group (row 7 has a rowspan(3) cell plus a plain cell; rows
 // 8-9 each have one cell that lands under the span), then 3 more plain
-// rows. Every row is 20pt tall (verified by the tests below), so callers
-// can pick a Height in multiples of 20 to force a split at a known row.
+// rows. Every row is 21pt tall (verified by the tests below), so callers
+// can pick a Height in multiples of 21 to force a split at a known row.
 func buildRowspanSplitTable() *Table {
 	tbl := NewTable()
 	tbl.SetColumnWidths([]float64{100, 100})
@@ -1318,12 +1319,12 @@ func TestTableRowspanSplitPushesGroupToNextPage(t *testing.T) {
 	if len(grid) != 12 {
 		t.Fatalf("expected 12 grid rows, got %d", len(grid))
 	}
-	if grid[0].height != 20 {
-		t.Fatalf("row height assumption broken: got %g, want 20 (adjust Height below)", grid[0].height)
+	if grid[0].height != 21 {
+		t.Fatalf("row height assumption broken: got %g, want 21 (adjust Height below)", grid[0].height)
 	}
 
-	// 170 = 6 rows (120) + the group leader's own row (20) + 30 spare —
-	// enough for the group leader alone but not the full 3-row group.
+	// 170 = 6 rows (126) + the group leader's own row (21) + 23 spare —
+	// enough for the group leader alone but not the full 3-row group (189).
 	plan := tbl.PlanLayout(LayoutArea{Width: 400, Height: 170})
 	if plan.Status != LayoutPartial {
 		t.Fatalf("expected LayoutPartial, got %v", plan.Status)
@@ -1405,7 +1406,7 @@ func TestTableRowspanChainedGroupsSplitTogether(t *testing.T) {
 	}
 	// Row A covers A,B in col 0; row B covers B,C in col 1. The group is
 	// the transitive closure A-C. Every row carries a plain cell so its
-	// natural height is 20, matching the plain rows around it.
+	// natural height is 21, matching the plain rows around it.
 	rowA := tbl.AddRow()
 	rowA.AddCell("A", font.Helvetica, 10).SetRowspan(2)
 	rowA.AddCell("A-col1", font.Helvetica, 10)
@@ -1421,11 +1422,11 @@ func TestTableRowspanChainedGroupsSplitTogether(t *testing.T) {
 	}
 
 	grid := tbl.buildGrid(tbl.resolveColWidths(400))
-	if grid[0].height != 20 || grid[4].height != 20 || grid[5].height != 20 || grid[6].height != 20 {
-		t.Fatalf("row height assumption broken: got %v, want 20 for every row", []float64{grid[0].height, grid[4].height, grid[5].height, grid[6].height})
+	if grid[0].height != 21 || grid[4].height != 21 || grid[5].height != 21 || grid[6].height != 21 {
+		t.Fatalf("row height assumption broken: got %v, want 21 for every row", []float64{grid[0].height, grid[4].height, grid[5].height, grid[6].height})
 	}
 
-	// 4 plain rows (80) + row A (20) fits; row B does not (100+20=120>110),
+	// 4 plain rows (84) + row A (21) fits; row B does not (105+21=126>110),
 	// so the split must move up to A, the group's leader.
 	plan := tbl.PlanLayout(LayoutArea{Width: 400, Height: 110})
 	if plan.Status != LayoutPartial {
@@ -1471,7 +1472,7 @@ func TestTableRowspanTallerThanPageFallsBack(t *testing.T) {
 	// all is the anti-loop guarantee.
 	r := NewRenderer(300, 200, Margins{Top: 20, Right: 20, Bottom: 20, Left: 20})
 	r.Add(build())
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("oversized rowspan group produced no pages — content dropped or pagination looped")
 	}
@@ -1870,6 +1871,7 @@ func TestTableRTLUnequalColumnWidthsGeometry(t *testing.T) {
 		}
 		c := row.AddCellElement(el)
 		c.SetPadding(0)
+		c.SetBorders(CellBorders{})
 	}
 
 	plan := tbl.PlanLayout(LayoutArea{Width: 80, Height: 100})
@@ -1929,8 +1931,9 @@ func TestTableColspanIncludesHorizontalSpacing(t *testing.T) {
 			onDraw: func(absX, _ float64) { spanX = absX }})
 		span.SetColspan(2)
 		span.SetPadding(0)
+		span.SetBorders(CellBorders{})
 		row.AddCellElement(&rtlTestColElement{width: 100, height: 10,
-			onDraw: func(absX, _ float64) { lastX = absX }}).SetPadding(0)
+			onDraw: func(absX, _ float64) { lastX = absX }}).SetPadding(0).SetBorders(CellBorders{})
 
 		grid := tbl.buildGrid(tbl.resolveColWidths(320))
 		if got := grid[0].cells[0].spanWidth; got != 205 {

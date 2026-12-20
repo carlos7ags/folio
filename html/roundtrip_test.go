@@ -5,16 +5,60 @@ package html_test
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/carlos7ags/folio/document"
 	"github.com/carlos7ags/folio/html"
+	"github.com/carlos7ags/folio/internal/pdftest"
 	"github.com/carlos7ags/folio/reader"
 )
+
+func TestRoundtripCSSRotationDirection(t *testing.T) {
+	for _, tc := range []struct {
+		angle string
+		want  float64
+	}{
+		{"30deg", -0.5},
+		{"-30deg", 0.5},
+	} {
+		t.Run(tc.angle, func(t *testing.T) {
+			_, r := htmlRoundtrip(t, `<div style="width:200pt; height:20pt; background:#000; transform:rotate(`+tc.angle+`)"></div>`, document.PageSizeA4)
+			page, err := r.Page(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			content, err := page.ContentStream()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, op := range reader.ParseContentStream(content) {
+				if op.Operator != "cm" || len(op.Operands) != 6 {
+					continue
+				}
+				// The PDF matrix's b coefficient is the vertical displacement
+				// per point to the right, with positive Y pointing up.
+				b, err := strconv.ParseFloat(op.Operands[1].Value, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if b == 0 {
+					continue
+				}
+				if math.Abs(b-tc.want) > 0.001 {
+					t.Errorf("rotation matrix b = %g, want %g", b, tc.want)
+				}
+				return
+			}
+			t.Fatal("no rotation matrix in PDF content stream")
+		})
+	}
+}
 
 // htmlRoundtrip converts HTML to PDF, validates with qpdf, parses back, and
 // returns the reader for further verification. It fails the test on any error.
@@ -47,6 +91,19 @@ func htmlRoundtrip(t *testing.T, htmlStr string, pageSize document.PageSize) ([]
 	r, err := reader.Parse(pdf)
 	if err != nil {
 		t.Fatalf("reader.Parse: %v", err)
+	}
+	for i := range r.PageCount() {
+		p, err := r.Page(i)
+		if err != nil {
+			t.Fatalf("Page(%d): %v", i, err)
+		}
+		data, err := p.ContentStream()
+		if err != nil {
+			t.Fatalf("ContentStream(%d): %v", i, err)
+		}
+		if err := pdftest.CheckGraphicsStateBalance(data); err != nil {
+			t.Errorf("page %d content stream: %v", i, err)
+		}
 	}
 	return pdf, r
 }

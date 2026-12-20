@@ -4,6 +4,7 @@
 package layout
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -269,6 +270,34 @@ func TestPunctuationMergeMatchesSingleRun(t *testing.T) {
 	}
 }
 
+// TestPunctuationMergeBeforeNoBreakSpace checks that punctuation merged
+// from the next run keeps no gap before a no-break space, which is drawn
+// as part of the word after it: "Club" + ",\u00a0or" advances like the
+// single run "Club,\u00a0or".
+func TestPunctuationMergeBeforeNoBreakSpace(t *testing.T) {
+	run := func(text string) TextRun { return NewRun(text, font.Helvetica, 12) }
+	advance := func(words []Word) (w float64, text string) {
+		for i, wd := range words {
+			w += wd.Width
+			text += wd.Text
+			if i < len(words)-1 {
+				w += wd.SpaceAfter
+				if wd.SpaceAfter > 0 {
+					text += " "
+				}
+			}
+		}
+		return w, text
+	}
+	single, _ := NewStyledParagraph(run("Club,\u00a0or")).measureWords(400)
+	multi, _ := NewStyledParagraph(run("Club"), run(",\u00a0or")).measureWords(400)
+	sw, st := advance(single)
+	mw, mt := advance(multi)
+	if st != "Club,\u00a0or" || mt != st || math.Abs(sw-mw) > 1e-9 {
+		t.Errorf("single %q advances %.2f, multi %q advances %.2f; want both %q", st, sw, mt, mw, "Club,\u00a0or")
+	}
+}
+
 // TestPunctuationMergeKeepsFollowingSpace verifies that the space after
 // punctuation merged from the next run survives the merge. "Club" +
 // ", or from" must measure like the single run "Club, or from", with a
@@ -284,7 +313,6 @@ func TestPunctuationMergeKeepsFollowingSpace(t *testing.T) {
 		{name: "period", runs: []string{"events", ". This release"}},
 		{name: "punctuation-only run", runs: []string{"events", ".", " This release"}},
 		{name: "newline", runs: []string{"Club", ",\nor"}},
-		{name: "no-break space", runs: []string{"Club", ", or"}},
 		{name: "letter-spacing", runs: []string{"Club", ", or"}, letterSpacing: 2},
 		{name: "word-spacing", runs: []string{"Club", ", or"}, wordSpacing: 10},
 	}

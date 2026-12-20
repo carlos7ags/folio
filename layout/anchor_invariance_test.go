@@ -15,12 +15,12 @@ import (
 // PageResult.Anchors, never in the drawn stream, so wrapping an element in an
 // anchor must leave these bytes byte-for-byte identical — any difference means
 // the wrapper changed layout or pagination.
-func renderStreams(elems ...Element) [][]byte {
+func renderStreams(t *testing.T, elems ...Element) [][]byte {
 	r := NewRenderer(612, 250, Margins{Top: 20, Bottom: 20, Left: 20, Right: 20})
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	out := make([][]byte, len(pages))
 	for i, p := range pages {
 		out[i] = p.Stream.Bytes()
@@ -64,8 +64,8 @@ func TestAnchorPreservesKeepTogether(t *testing.T) {
 		return []Element{filler, target}
 	}
 
-	plain := renderStreams(build(false)...)
-	wrapped := renderStreams(build(true)...)
+	plain := renderStreams(t, build(false)...)
+	wrapped := renderStreams(t, build(true)...)
 	assertSameStreams(t, plain, wrapped, "keep-together")
 }
 

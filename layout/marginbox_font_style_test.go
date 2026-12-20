@@ -18,7 +18,7 @@ func TestMarginBoxCustomFontRegistered(t *testing.T) {
 	r.SetMarginBoxes(map[string]MarginBox{
 		"bottom-center": {Content: "X", FontSize: 9, Font: font.HelveticaOblique},
 	})
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least one page")
 	}
@@ -41,7 +41,7 @@ func TestMarginBoxNilFontDefaultsHelvetica(t *testing.T) {
 	r.SetMarginBoxes(map[string]MarginBox{
 		"bottom-center": {Content: "X", FontSize: 9},
 	})
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least one page")
 	}

@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/carlos7ags/folio/font"
 	"github.com/carlos7ags/folio/layout"
+	"golang.org/x/text/unicode/norm"
 )
 
 // maxFontBytes caps a single @font-face read. Larger than the image/CSS
@@ -94,39 +96,60 @@ func decodeFontDataURI(uri string) (font.Face, error) {
 	return font.ParseTTF(data)
 }
 
-// getFallbackFont returns a Unicode-capable embedded font for text that
-// can't be encoded in WinAnsiEncoding. The font is loaded lazily on first
-// use. Returns nil if no suitable font is found.
+// getFallback returns the fallback fonts for text the standard font cannot
+// encode, loaded lazily on first use. Returns nil if none is available.
 //
-// Lookup order: Options.FallbackFontPath via BaseFS, then via OS, then a
-// hardcoded list of common system font locations.
-func (c *converter) getFallbackFont() *font.EmbeddedFont {
-	if c.fallbackFontLoaded {
-		return c.fallbackFont
+// Order: Options.FallbackFonts, then Options.FallbackFontPath (via BaseFS,
+// then the OS). Only when neither yields a font, and Options.NoSystemFonts
+// is false, the first font found in a list of common system locations.
+func (c *converter) getFallback() *font.Fallback {
+	if c.fallbackLoaded {
+		return c.fallback
 	}
-	c.fallbackFontLoaded = true
+	c.fallbackLoaded = true
 
-	// Document lang reaches this lazy load because getFallbackFont
-	// is only invoked from chooseFont during walkChildren, which
-	// runs after findHTMLLang in ConvertFull/Convert. The same TTC
-	// face-selection rules that govern @font-face apply: a doc with
-	// lang="zh-CN" pulling NotoSansCJK-Regular.ttc as the system
-	// fallback picks the SC face instead of JP face-0.
+	// Document lang reaches this lazy load because getFallback is only
+	// invoked from font selection during walkChildren, which runs after
+	// findHTMLLang in ConvertFull/Convert. The same TTC face-selection
+	// rules that govern @font-face apply: a doc with lang="zh-CN" pulling
+	// NotoSansCJK-Regular.ttc as the system fallback picks the SC face
+	// instead of JP face-0.
 	lang := c.metadata.Language
+
+	var faces []*font.EmbeddedFont
+	for _, face := range c.opts.FallbackFonts {
+		if face != nil {
+			faces = append(faces, font.NewEmbeddedFont(face))
+		}
+	}
 
 	if c.opts.FallbackFontPath != "" {
 		if face, err := c.loadFallbackFont(c.opts.FallbackFontPath, lang); err == nil {
-			c.fallbackFont = font.NewEmbeddedFont(face)
-			return c.fallbackFont
+			faces = append(faces, font.NewEmbeddedFont(face))
 		} else {
 			c.reportAssetError("FallbackFontPath", err,
 				"path", c.opts.FallbackFontPath)
 		}
 	}
 
-	// Search common system font locations for a Unicode-capable font.
-	// CJK-specific fonts are listed first since they provide the widest
-	// coverage for East Asian scripts while also covering Latin.
+	if len(faces) == 0 && !c.opts.NoSystemFonts {
+		if face := loadSystemFallbackFont(lang); face != nil {
+			faces = append(faces, font.NewEmbeddedFont(face))
+		}
+	}
+
+	if len(faces) == 0 {
+		return nil
+	}
+	c.fallback = font.NewFallback(faces...)
+	return c.fallback
+}
+
+// loadSystemFallbackFont returns the first Unicode-capable font found in
+// common system font locations, or nil. CJK fonts are listed first since
+// they provide the widest coverage for East Asian scripts while also
+// covering Latin.
+func loadSystemFallbackFont(lang string) font.Face {
 	candidates := []string{
 		// macOS — CJK fonts
 		"/Library/Fonts/Arial Unicode.ttf",
@@ -158,11 +181,9 @@ func (c *converter) getFallbackFont() *font.EmbeddedFont {
 	}
 	for _, path := range candidates {
 		if face, err := font.LoadFontForLanguage(path, lang); err == nil {
-			c.fallbackFont = font.NewEmbeddedFont(face)
-			return c.fallbackFont
+			return face
 		}
 	}
-
 	return nil
 }
 
@@ -211,17 +232,35 @@ func (c *converter) resolveFontForText(style computedStyle, text string) (*font.
 	}
 
 	// Standard font — check if text fits in its encoding.
-	if stdFont.CanEncode(text) {
+	if stdFont.CanEncode(norm.NFC.String(text)) {
 		return stdFont, nil
 	}
 
 	// Text has characters the standard font cannot encode — try fallback.
-	if fb := c.getFallbackFont(); fb != nil {
-		return nil, fb
+	if fb := c.getFallback(); fb != nil {
+		return nil, fallbackFaceFor(fb, text)
 	}
 
 	// No fallback available — use standard font (chars will become ?).
 	return stdFont, nil
+}
+
+// fallbackFaceFor returns the first face in fb with a glyph for every
+// character of text that is not default-ignorable, or the first face.
+func fallbackFaceFor(fb *font.Fallback, text string) *font.EmbeddedFont {
+	for _, ef := range fb.Faces() {
+		covered := true
+		for _, r := range text {
+			if !font.IsDefaultIgnorable(r) && !unicode.IsSpace(r) && ef.Face().GlyphIndex(r) == 0 {
+				covered = false
+				break
+			}
+		}
+		if covered {
+			return ef
+		}
+	}
+	return fb.Faces()[0]
 }
 
 // applyUnicodeBidi wraps text in Unicode bidi control characters based on
@@ -298,45 +337,20 @@ func (c *converter) splitTextByFont(text string, style computedStyle) []layout.T
 		return []layout.TextRun{c.makeTextRun(text, nil, embFont, style)}
 	}
 
-	// If all text fits in the standard font's encoding — no split.
-	if stdFont.CanEncode(text) {
-		return []layout.TextRun{c.makeTextRun(text, stdFont, nil, style)}
+	runs := layout.SplitTextByFont(text, stdFont, c.getFallbackIfNeeded(stdFont, text))
+	for i, r := range runs {
+		runs[i] = c.makeTextRun(r.Text, r.Font, r.Embedded, style)
 	}
-
-	// Get the fallback font. If unavailable, return single run with std font.
-	fb := c.getFallbackFont()
-	if fb == nil {
-		return []layout.TextRun{c.makeTextRun(text, stdFont, nil, style)}
-	}
-
-	// Split at boundaries between characters the standard font can and
-	// cannot encode.
-	// Consecutive characters that share the same "needs fallback" status are
-	// grouped into a single run to minimize run count.
-	runes := []rune(text)
-	var runs []layout.TextRun
-	start := 0
-	startNeedsFallback := !stdFont.CanEncodeRune(runes[0])
-
-	for i := 1; i <= len(runes); i++ {
-		needsFallback := false
-		if i < len(runes) {
-			needsFallback = !stdFont.CanEncodeRune(runes[i])
-		}
-		// Emit a run at boundaries or at end of string.
-		if i == len(runes) || needsFallback != startNeedsFallback {
-			seg := string(runes[start:i])
-			if startNeedsFallback {
-				runs = append(runs, c.makeTextRun(seg, nil, fb, style))
-			} else {
-				runs = append(runs, c.makeTextRun(seg, stdFont, nil, style))
-			}
-			start = i
-			startNeedsFallback = needsFallback
-		}
-	}
-
 	return runs
+}
+
+// getFallbackIfNeeded returns the fallback fonts only when std cannot
+// encode text, so text the standard font covers never loads them.
+func (c *converter) getFallbackIfNeeded(std *font.Standard, text string) *font.Fallback {
+	if std.CanEncode(norm.NFC.String(text)) {
+		return nil
+	}
+	return c.getFallback()
 }
 
 // makeTextRun creates a TextRun with all styling fields from the computed style.
@@ -356,5 +370,6 @@ func (c *converter) makeTextRun(text string, std *font.Standard, emb *font.Embed
 		TextShadow:      textShadowFromStyle(style),
 		BackgroundColor: style.BackgroundColor,
 		NoWrap:          whiteSpaceNoWrap(style.WhiteSpace),
+		Hidden:          style.isHidden(),
 	}
 }

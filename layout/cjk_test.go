@@ -568,19 +568,21 @@ func TestKeepAllSkipsCJKBreaking(t *testing.T) {
 	// boundaries. It stays as one word that only breaks at spaces.
 	p := NewParagraph("\u4e16\u754c\u4f60\u597d", font.Helvetica, 12)
 	p.SetWordBreak("keep-all")
-	lines := p.Layout(20)
-	// Even at a narrow width, the CJK text stays on one line (may overflow)
-	// because keep-all prevents character-level breaking.
-	if len(lines) != 1 {
-		t.Errorf("keep-all: expected 1 line (no CJK breaking), got %d", len(lines))
+	// Helvetica draws each ideograph as '?' (6.672pt at 12pt), so the
+	// word is 26.7pt wide and fits in 30pt.
+	lines := p.Layout(30)
+	// The CJK text stays one word because keep-all prevents
+	// character-level breaking.
+	if len(lines) != 1 || len(lines[0].Words) != 1 {
+		t.Errorf("keep-all: expected 1 line holding 1 word (no CJK breaking), got %d lines", len(lines))
 	}
 }
 
 func TestCJKParagraphLayout(t *testing.T) {
 	// Verify that CJK text wraps character-by-character in a narrow width.
-	// With a standard font, CJK characters get the .notdef width (~278
-	// units in Helvetica). At fontSize 12: ~3.34pt per character.
-	// Use width=5 to force wrapping of 4 characters (~13.36pt total).
+	// With a standard font, CJK characters are drawn and measured as '?'
+	// (556 units in Helvetica). At fontSize 12: ~6.67pt per character.
+	// Use width=5 to force wrapping of 4 characters (~26.7pt total).
 	p := NewParagraph("\u4e16\u754c\u4f60\u597d", font.Helvetica, 12)
 	lines := p.Layout(5)
 	if len(lines) < 2 {

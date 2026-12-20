@@ -3,6 +3,8 @@
 
 package layout
 
+import "slices"
+
 // anchorMarker wraps any block-level Element so that its first
 // PlacedBlock carries a fragment identifier (an element's HTML id). The
 // renderer surfaces these onto PageResult.Anchors and the document layer
@@ -46,7 +48,12 @@ func (a *anchorMarker) PlanLayout(area LayoutArea) LayoutPlan {
 	if a.name == "" || len(plan.Blocks) == 0 {
 		return plan
 	}
-	plan.Blocks[0].AnchorName = a.name
+	if first := &plan.Blocks[0]; first.AnchorName == "" {
+		first.AnchorName = a.name
+	} else if first.AnchorName != a.name && !slices.Contains(first.AnchorNames, a.name) {
+		// An anchor wrapped around another: the block answers to both.
+		first.AnchorNames = append(slices.Clone(first.AnchorNames), a.name)
+	}
 	return plan
 }
 

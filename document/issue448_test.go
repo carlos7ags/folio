@@ -25,6 +25,7 @@ func writeAndParse(t *testing.T, d *document.Document) *reader.PdfReader {
 	if err != nil {
 		t.Fatalf("reader.Parse: %v", err)
 	}
+	assertBalancedPages(t, r)
 	return r
 }
 
@@ -35,6 +36,7 @@ func pageText(t *testing.T, r *reader.PdfReader, i int) string {
 	if err != nil {
 		t.Fatalf("Page(%d): %v", i, err)
 	}
+	assertBalancedPage(t, r, i)
 	text, err := p.ExtractText()
 	if err != nil {
 		t.Fatalf("ExtractText(%d): %v", i, err)

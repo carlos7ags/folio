@@ -99,7 +99,7 @@ func TestFragmentedContentStaysWithinPageMargins(t *testing.T) {
 	section.Add(row)
 	r.Add(section)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected the tall row to fragment across multiple pages, got %d", len(pages))
 	}
@@ -133,7 +133,7 @@ func TestNonFragmentedPageRespectsMarginsUnchanged(t *testing.T) {
 	section.Add(tableColumn("Short", 5))
 	r.Add(section)
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected a single page for short content, got %d", len(pages))
 	}

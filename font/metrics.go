@@ -111,9 +111,16 @@ func (f *Standard) MeasureString(text string, fontSize float64) float64 {
 
 	sym := f.symbolic()
 	lookupWidth := func(r rune) float64 {
+		if f.isDroppedIgnorable(r) {
+			return 0
+		}
 		if sym != nil {
 			// Symbolic fonts measure the glyph Encode selects.
 			return float64(sym.runeWidth(r))
+		}
+		if !CanEncodeWinAnsiRune(r) {
+			// Encode draws '?' for a character WinAnsi lacks.
+			r = '?'
 		}
 		w, ok := widths[r]
 		if !ok {
@@ -189,9 +196,16 @@ func (f *Standard) MeasureStringPrefixes(text string, fontSize float64) []float6
 
 	sym := f.symbolic()
 	lookupWidth := func(r rune) float64 {
+		if f.isDroppedIgnorable(r) {
+			return 0
+		}
 		if sym != nil {
 			// Symbolic fonts measure the glyph Encode selects.
 			return float64(sym.runeWidth(r))
+		}
+		if !CanEncodeWinAnsiRune(r) {
+			// Encode draws '?' for a character WinAnsi lacks.
+			r = '?'
 		}
 		w, ok := widths[r]
 		if !ok {
@@ -269,9 +283,16 @@ func (f *Standard) PrefixFit(text string, fontSize, maxWidth float64) (byteLen, 
 
 	sym := f.symbolic()
 	lookupWidth := func(r rune) float64 {
+		if f.isDroppedIgnorable(r) {
+			return 0
+		}
 		if sym != nil {
 			// Symbolic fonts measure the glyph Encode selects.
 			return float64(sym.runeWidth(r))
+		}
+		if !CanEncodeWinAnsiRune(r) {
+			// Encode draws '?' for a character WinAnsi lacks.
+			r = '?'
 		}
 		w, ok := widths[r]
 		if !ok {
@@ -390,6 +411,10 @@ func (ef *EmbeddedFont) MeasureString(text string, fontSize float64) float64 {
 	for i := 0; i+1 < len(breaks); i++ {
 		cluster := text[breaks[i]:breaks[i+1]]
 		baseRune, baseSize := utf8.DecodeRuneInString(cluster)
+		if IsDefaultIgnorable(baseRune) {
+			havePrev = false
+			continue
+		}
 		baseGID := face.GlyphIndex(baseRune)
 		if havePrev {
 			total += float64(face.Kern(prevTail, baseGID))
@@ -437,6 +462,14 @@ func (ef *EmbeddedFont) MeasureStringPrefixes(text string, fontSize float64) []f
 	for i := 0; i+1 < len(breaks); i++ {
 		cluster := text[breaks[i]:breaks[i+1]]
 		baseRune, baseSize := utf8.DecodeRuneInString(cluster)
+		if IsDefaultIgnorable(baseRune) {
+			for range cluster {
+				idx++
+				prefixes[idx] = total / float64(upem) * fontSize
+			}
+			havePrev = false
+			continue
+		}
 		baseGID := face.GlyphIndex(baseRune)
 		if havePrev {
 			total += float64(face.Kern(prevTail, baseGID))
@@ -489,6 +522,12 @@ outer:
 	for i := 0; i+1 < len(breaks); i++ {
 		cluster := text[breaks[i]:breaks[i+1]]
 		baseRune, baseSize := utf8.DecodeRuneInString(cluster)
+		if IsDefaultIgnorable(baseRune) {
+			pos += len(cluster)
+			byteLen, runeLen, width = pos, runeLen+utf8.RuneCountInString(cluster), total/float64(upem)*fontSize
+			havePrev = false
+			continue
+		}
 		baseGID := face.GlyphIndex(baseRune)
 		if havePrev {
 			total += float64(face.Kern(prevTail, baseGID))

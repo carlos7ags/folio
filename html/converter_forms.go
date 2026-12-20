@@ -123,7 +123,7 @@ func (c *converter) convertCheckboxRadio(n *html.Node, style computedStyle, inpu
 	}
 
 	f := resolveFont(style)
-	p := layout.NewParagraph(symbol, f, style.FontSize)
+	p := plainParagraph(symbol, f, nil, style)
 	return []layout.Element{p}
 }
 
@@ -155,7 +155,7 @@ func (c *converter) convertButton(n *html.Node, style computedStyle) []layout.El
 // buildButtonElement creates a styled button visual.
 func (c *converter) buildButtonElement(text string, style computedStyle) []layout.Element {
 	f := resolveFont(style)
-	p := layout.NewParagraph(text, f, style.FontSize)
+	p := plainParagraph(text, f, nil, style)
 	p.SetAlign(layout.AlignCenter)
 
 	div := layout.NewDiv()
@@ -215,7 +215,7 @@ func (c *converter) convertSelect(n *html.Node, style computedStyle) []layout.El
 	// Render as text + dropdown arrow in a bordered box.
 	displayText := selectedText + " ▾"
 	f := resolveFont(style)
-	p := layout.NewParagraph(displayText, f, style.FontSize)
+	p := plainParagraph(displayText, f, nil, style)
 
 	div := layout.NewDiv()
 	div.Add(p)
@@ -287,7 +287,7 @@ func (c *converter) convertFieldset(n *html.Node, style computedStyle) []layout.
 			text := collectText(child)
 			if text != "" {
 				f := resolveFont(childStyle)
-				p := layout.NewParagraph(text, f, childStyle.FontSize)
+				p := plainParagraph(text, f, nil, childStyle)
 				p.SetSpaceAfter(4)
 				div.Add(p)
 			}

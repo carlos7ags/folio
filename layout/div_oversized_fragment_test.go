@@ -120,7 +120,7 @@ func TestOversizedChildAfterFloatPaginatesSiblings(t *testing.T) {
 				r.Add(&drawSpy{id: -3, width: 100, height: tc.lead, draws: &draws})
 			}
 			r.Add(oversizedContainer(&draws, tc.withFloat, tall))
-			pages := r.Render()
+			pages := renderBalanced(t, r)
 			if len(pages) != tc.wantPages {
 				t.Errorf("got %d pages, want %d", len(pages), tc.wantPages)
 			}
@@ -182,7 +182,7 @@ func TestDivPaddingTallerThanPageNoPagePerChild(t *testing.T) {
 	}
 	r := NewRenderer(500, 720, Margins{})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) > 2 {
 		t.Errorf("got %d pages, want at most 2 (no page per child)", len(pages))
 	}

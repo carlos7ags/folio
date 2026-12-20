@@ -78,6 +78,8 @@ type Div struct {
 	aspectRatio   float64    // width/height ratio (0 = not set; CSS aspect-ratio)
 	hCenter       bool       // true = horizontally center within parent (margin: auto)
 	hRight        bool       // true = right-align within parent (margin-left: auto)
+	marginLeft    float64    // space outside the left edge (CSS margin-left)
+	marginRight   float64    // space outside the right edge (CSS margin-right)
 	borderRadius  [4]float64 // corner radii [TL, TR, BR, BL] (points, 0 = sharp)
 	// Per-corner percentage radii (fraction 0..1; 0 = not a percentage).
 	// A percentage resolves its horizontal radius against the box width and
@@ -108,6 +110,10 @@ type Div struct {
 	// (CSS page-break-inside: avoid). If true, the renderer moves
 	// the entire Div to the next page rather than splitting it.
 	keepTogether bool
+
+	// keepWithNext keeps the Div with the element after it (CSS
+	// break-after: avoid, or a heading's wrapper).
+	keepWithNext bool
 
 	// shrinkToFit makes the Div size to its content (CSS fit-content)
 	// when no explicit width is set, instead of filling the available
@@ -438,6 +444,19 @@ func (d *Div) KeepTogether() bool {
 	return d.keepTogether
 }
 
+// SetKeepWithNext keeps the Div on the same page as the element after it
+// (CSS break-after: avoid): when that element cannot start on the page,
+// the Div's last fragment moves to the next page with it.
+func (d *Div) SetKeepWithNext(v bool) *Div {
+	d.keepWithNext = v
+	return d
+}
+
+// KeepWithNext reports whether the Div is kept with the element after it.
+func (d *Div) KeepWithNext() bool {
+	return d.keepWithNext
+}
+
 // SetShrinkToFit enables shrink-to-fit (CSS fit-content) sizing. When enabled
 // and no explicit width is set, the Div sizes to its content's max-content
 // width (clamped to the available area) instead of filling the area width.
@@ -539,6 +558,11 @@ func (d *Div) Layout(maxWidth float64) []Line {
 // MinWidth implements Measurable. Returns padding + max child MinWidth,
 // or the div's own explicit width if set.
 func (d *Div) MinWidth() float64 {
+	return d.minWidthBox() + d.marginLeft + d.marginRight
+}
+
+// minWidthBox is MinWidth without the horizontal margins.
+func (d *Div) minWidthBox() float64 {
 	// Only absolute values are intrinsic. UnitPercent and UnitCalc both
 	// depend on available width and contribute 0 here.
 	if d.widthUnit != nil && d.widthUnit.Unit == UnitPoint {
@@ -564,6 +588,11 @@ func (d *Div) MinWidth() float64 {
 // MaxWidth implements Measurable. Returns padding + max child MaxWidth,
 // or the div's own explicit width if set.
 func (d *Div) MaxWidth() float64 {
+	return d.maxWidthBox() + d.marginLeft + d.marginRight
+}
+
+// maxWidthBox is MaxWidth without the horizontal margins.
+func (d *Div) maxWidthBox() float64 {
 	// Mirrors MinWidth: UnitPercent and UnitCalc are non-intrinsic.
 	if d.widthUnit != nil && d.widthUnit.Unit == UnitPoint {
 		return d.widthUnit.Value
@@ -582,8 +611,39 @@ func (d *Div) MaxWidth() float64 {
 	return maxW + d.padding.Left + d.padding.Right
 }
 
+// SetHorizontalMargins sets the space outside the left and right edges of
+// the box (CSS margin-left and margin-right), in points. The box is laid
+// out in the width that remains and moved right by the left margin. A
+// negative margin widens the box past that edge.
+func (d *Div) SetHorizontalMargins(left, right float64) *Div {
+	d.marginLeft = left
+	d.marginRight = right
+	return d
+}
+
+// planWithMargins lays the box out in the area narrowed by its horizontal
+// margins and shifts the result past the left one. The margins carry over
+// to the part that continues on the next page.
+func (d *Div) planWithMargins(area LayoutArea) LayoutPlan {
+	inner := *d
+	inner.marginLeft, inner.marginRight = 0, 0
+	narrowed := area
+	narrowed.Width = max(0, area.Width-d.marginLeft-d.marginRight)
+	plan := inner.PlanLayout(narrowed)
+	for i := range plan.Blocks {
+		plan.Blocks[i].X += d.marginLeft
+	}
+	if ov, ok := plan.Overflow.(*Div); ok {
+		ov.marginLeft, ov.marginRight = d.marginLeft, d.marginRight
+	}
+	return plan
+}
+
 // PlanLayout implements Element. A Div splits its children across pages.
 func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
+	if d.marginLeft != 0 || d.marginRight != 0 {
+		return d.planWithMargins(area)
+	}
 	effectiveWidth := area.Width
 
 	// Resolve width: prefer UnitValue (lazy), fall back to legacy fields.
@@ -598,7 +658,7 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 		// never exceed the available area. MaxWidth() already includes
 		// horizontal padding, so it yields an outer width consistent with
 		// effectiveWidth. Explicit min/max-width clamping below still runs.
-		fitContent := d.MaxWidth()
+		fitContent := d.maxWidthBox()
 		// Circular-dependency fallback: MaxWidth() deliberately treats
 		// percentage/calc-width children as non-intrinsic (they depend on
 		// the very width we are trying to compute), so it returns only this
@@ -746,6 +806,11 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	paginateOverflow := d.heightUnit == nil && d.aspectRatio == 0 &&
 		d.maxHeightUnit == nil && d.maxHeight == 0 && d.overflow != "hidden"
 
+	// definiteFits is true when the box has a definite height and the
+	// whole box fits in the area.
+	definiteFits := d.heightUnit != nil &&
+		d.heightUnit.Resolve(area.Height)+d.spaceBefore+d.spaceAfter <= area.Height
+
 	// atTop reports whether this container sits at the top of its
 	// fragmentainer with no in-flow child placed yet, so deferring the
 	// current child to the next page gains it no room. Floats placed beside
@@ -755,6 +820,34 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	// could only force-place it whole at unbounded height, drawing every
 	// sibling after the oversized child off the bottom of the page.
 	atTop := func() bool { return area.AtFragmentTop && fittedInFlow == 0 }
+
+	// keep snapshots the state before the first of the latest run of
+	// placed in-flow children that each keep with the child after them
+	// (break-after: avoid, a heading). When the child after the run cannot
+	// start here, the run moves with it to the overflow, as the renderer
+	// does for top-level elements; a run that starts at the top of the
+	// page stays, as moving it would gain it no room.
+	type keepMark struct {
+		idx, blocks, inFlow int
+		curY, remaining     float64
+		active              bool
+	}
+	var keep keepMark
+	// deferKept moves the child at idx, and the kept run before it, to the
+	// overflow. It reports false, changing nothing, when there is no run
+	// to move.
+	deferKept := func(idx int, elem Element) bool {
+		if !keep.active || (keep.inFlow == 0 && area.AtFragmentTop) {
+			return false
+		}
+		fittedBlocks = fittedBlocks[:keep.blocks]
+		curY, remaining = keep.curY, keep.remaining
+		fittedInFlow = keep.inFlow
+		allFit = false
+		overflowStartIdx = idx
+		overflowElements = append(append(overflowElements, d.elements[keep.idx:idx]...), elem)
+		return true
+	}
 
 	for idx, elem := range d.elements {
 		// Float child: place it beside same-side floats (stacking shift),
@@ -896,11 +989,18 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			continue
 		}
 
+		before := keepMark{idx: idx, blocks: len(fittedBlocks), inFlow: fittedInFlow, curY: curY, remaining: remaining, active: true}
 		plan := elem.PlanLayout(LayoutArea{Width: innerWidth, Height: remaining, AtFragmentTop: atTop()})
 		if plan.Status == LayoutNothing && paginateOverflow && atTop() {
 			// Nothing fits even at the top of a page: force-place this child
 			// and paginate its siblings, rather than relocate (and then
 			// force-place) the whole container with everything after it.
+			plan = elem.PlanLayout(LayoutArea{Width: innerWidth, Height: 1e9})
+		} else if plan.Status != LayoutFull && definiteFits {
+			// A box with a definite height that fits the space it was given
+			// contains its content: content taller than the box overflows
+			// it (or is clipped by it), as in a browser, instead of
+			// carrying the rest of the box to the next page.
 			plan = elem.PlanLayout(LayoutArea{Width: innerWidth, Height: 1e9})
 		}
 
@@ -913,6 +1013,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			// still drawn (clipping) instead of looping forever — mirrors the
 			// flex column split guard.
 			if paginateOverflow && plan.Consumed > remaining+0.01 && fittedInFlow > 0 {
+				if deferKept(idx, elem) {
+					break
+				}
 				allFit = false
 				overflowStartIdx = idx
 				overflowElements = append(overflowElements, elem)
@@ -926,6 +1029,11 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			curY += plan.Consumed
 			remaining -= plan.Consumed
 			fittedInFlow++
+			if kn, ok := baseElement(elem).(interface{ KeepWithNext() bool }); !ok || !kn.KeepWithNext() {
+				keep = keepMark{}
+			} else if !keep.active {
+				keep = before
+			}
 
 		case LayoutPartial:
 			// A child that wants to stay together (CSS break-inside: avoid) must
@@ -948,6 +1056,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			// rest moved on. Mirrors render_plans.go's KeepTogether check.
 			if paginateOverflow && fittedInFlow > 0 {
 				if kt, ok := baseElement(elem).(interface{ KeepTogether() bool }); ok && kt.KeepTogether() {
+					if deferKept(idx, elem) {
+						break
+					}
 					allFit = false
 					overflowStartIdx = idx
 					overflowElements = append(overflowElements, elem)
@@ -974,6 +1085,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			}
 
 		case LayoutNothing:
+			if deferKept(idx, elem) {
+				break
+			}
 			allFit = false
 			overflowStartIdx = idx
 			overflowElements = append(overflowElements, elem)
@@ -1056,6 +1170,13 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	capturedDiv := d
 	capturedTotalH := totalH
 	capturedOuterW := effectiveWidth
+	// A box broken across pages draws its bottom border under its last
+	// fragment only (box-decoration-break: slice); the continuation drops
+	// the top border below.
+	capturedBorders := d.borders
+	if !allFit {
+		capturedBorders.Bottom = Border{}
+	}
 
 	// Horizontal alignment via auto margins.
 	xPos := d.relOffsetX
@@ -1118,7 +1239,7 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 
 			if capturedDiv.background != nil {
 				ctx.Stream.SaveState()
-				setFillColor(ctx.Stream, *capturedDiv.background)
+				setFillColorAlpha(ctx, *capturedDiv.background)
 				if hasR {
 					ctx.Stream.RoundedRectPerCornerXY(absX, bottomY, capturedOuterW, capturedTotalH, rx, ry)
 				} else {
@@ -1137,9 +1258,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			}
 
 			if hasR {
-				drawRoundedBorders(ctx.Stream, capturedDiv.borders, absX, bottomY, capturedOuterW, capturedTotalH, rx, ry)
+				drawRoundedBorders(ctx.Stream, capturedBorders, absX, bottomY, capturedOuterW, capturedTotalH, rx, ry)
 			} else {
-				drawCellBorders(ctx.Stream, capturedDiv.borders, absX, bottomY, capturedOuterW, capturedTotalH)
+				drawCellBorders(ctx.Stream, capturedBorders, absX, bottomY, capturedOuterW, capturedTotalH)
 			}
 
 			// Draw outline after borders.
@@ -1172,6 +1293,13 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			ovWidth = innerWidth
 		}
 		ovPlan := ov.elem.PlanLayout(LayoutArea{Width: ovWidth, Height: totalH})
+		if ovPlan.Status == LayoutNothing {
+			// An overlay is out of the flow and never carried to another
+			// page: one that does not fit the box it is positioned in is
+			// drawn overflowing it, as an overflowing float is, rather
+			// than not at all.
+			ovPlan = ov.elem.PlanLayout(LayoutArea{Width: ovWidth, Height: 1e9})
+		}
 		for _, block := range ovPlan.Blocks {
 			if ov.rightAligned {
 				// CSS right: position from the right edge of the containing block.
@@ -1213,7 +1341,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 		hCenter:      d.hCenter,
 		hRight:       d.hRight,
 		shrinkToFit:  d.shrinkToFit,
+		keepWithNext: d.keepWithNext,
 	}
+	overflowDiv.borders.Top = Border{}
 	return LayoutPlan{
 		Status: LayoutPartial, Consumed: consumed, Blocks: blocks, Overflow: overflowDiv,
 	}

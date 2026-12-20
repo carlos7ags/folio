@@ -54,13 +54,20 @@ func (c *converter) convertImage(n *html.Node, style computedStyle) []layout.Ele
 	ie := layout.NewImageElement(img)
 
 	// Parse width/height from attributes or CSS.
-	w := parseAttrFloat(getAttr(n, "width"))
-	h := parseAttrFloat(getAttr(n, "height"))
+	widthAttr, heightAttr := getAttr(n, "width"), getAttr(n, "height")
+	w := parseAttrFloat(widthAttr)
+	h := parseAttrFloat(heightAttr)
 	if style.Width != nil {
 		w = style.Width.toPoints(0, style.FontSize)
 	}
 	if style.Height != nil {
 		h = style.Height.toPoints(0, style.FontSize)
+	}
+	if widthAttr == "" && heightAttr == "" && style.Width == nil && style.Height == nil {
+		// An unsized raster image draws at its intrinsic size, one image
+		// pixel per CSS pixel (0.75pt). Layout still shrinks it when the
+		// containing block is narrower.
+		w = float64(img.Width()) * 72 / 96
 	}
 	if w > 0 || h > 0 {
 		ie.SetSize(w, h)
@@ -136,13 +143,7 @@ func (c *converter) convertSVG(n *html.Node, style computedStyle) []layout.Eleme
 // altTextFallback returns a paragraph with alt text when an image can't be loaded.
 func (c *converter) altTextFallback(alt string, style computedStyle) []layout.Element {
 	stdFont, embFont := c.resolveFontPair(style)
-	var p *layout.Paragraph
-	if embFont != nil {
-		p = layout.NewParagraphEmbedded(alt, embFont, style.FontSize)
-	} else {
-		p = layout.NewParagraph(alt, stdFont, style.FontSize)
-	}
-	return []layout.Element{p}
+	return []layout.Element{plainParagraph(alt, stdFont, embFont, style)}
 }
 
 // decodeDataURI parses a data: URI and returns the image.

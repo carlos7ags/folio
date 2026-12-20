@@ -62,7 +62,7 @@ func TestLinkRendering(t *testing.T) {
 		SetColor(ColorBlue).
 		SetUnderline())
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}
@@ -91,7 +91,7 @@ func TestLinkMultiLine(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(l)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	// Multi-line link should produce multiple link areas.
 	if len(pages[0].Links) < 2 {

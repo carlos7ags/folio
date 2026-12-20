@@ -62,6 +62,7 @@ func (c *converter) convertHeading(n *html.Node, style computedStyle, level layo
 		div := layout.NewDiv()
 		div.Add(h)
 		applyDivStyles(div, style, c.containerWidth)
+		div.SetKeepWithNext(true)
 		return []layout.Element{div}
 	}
 

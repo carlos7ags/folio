@@ -18,6 +18,7 @@ import (
 	"github.com/carlos7ags/folio/document"
 	"github.com/carlos7ags/folio/font"
 	folioimage "github.com/carlos7ags/folio/image"
+	"github.com/carlos7ags/folio/internal/pdftest"
 	"github.com/carlos7ags/folio/layout"
 	"github.com/carlos7ags/folio/reader"
 	"github.com/carlos7ags/folio/svg"
@@ -52,6 +53,7 @@ func renderDoc(t *testing.T, doc *document.Document) []byte {
 		t.Fatal("PDF output too small")
 	}
 	qpdfCheck(t, data)
+	parsePDF(t, data)
 	return data
 }
 
@@ -61,6 +63,19 @@ func parsePDF(t *testing.T, data []byte) *reader.PdfReader {
 	r, err := reader.Parse(data)
 	if err != nil {
 		t.Fatalf("reader.Parse: %v", err)
+	}
+	for i := range r.PageCount() {
+		p, err := r.Page(i)
+		if err != nil {
+			t.Fatalf("Page(%d): %v", i, err)
+		}
+		content, err := p.ContentStream()
+		if err != nil {
+			t.Fatalf("ContentStream(%d): %v", i, err)
+		}
+		if err := pdftest.CheckGraphicsStateBalance(content); err != nil {
+			t.Errorf("page %d content stream: %v", i, err)
+		}
 	}
 	return r
 }

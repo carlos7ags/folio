@@ -23,6 +23,20 @@ func setFillColor(stream *content.Stream, c Color) {
 	}
 }
 
+// translucent reports whether c carries an alpha that must be applied
+// through an ExtGState.
+func (c Color) translucent() bool { return c.Alpha > 0 && c.Alpha < 1 }
+
+// setFillColorAlpha sets the fill colour and, for a translucent colour,
+// the matching fill opacity. The opacity stays in the graphics state, so
+// call it between SaveState and RestoreState.
+func setFillColorAlpha(ctx DrawContext, c Color) {
+	setFillColor(ctx.Stream, c)
+	if c.translucent() && ctx.Page != nil {
+		ctx.Stream.SetExtGState(registerOpacity(ctx.Page, c.Alpha))
+	}
+}
+
 // setStrokeColor emits the correct stroke color operator based on color space.
 func setStrokeColor(stream *content.Stream, c Color) {
 	if c.Space == ColorSpaceCMYK {
@@ -76,7 +90,7 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 				continue
 			}
 
-			if word.BackgroundColor != nil {
+			if word.BackgroundColor != nil && !word.drawsNothing() {
 				// Compute the highlight rectangle covering the word using
 				// actual font metrics (ascent/descent from PDF spec Appendix D).
 				var ascent, descent float64
@@ -112,7 +126,7 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 				}
 
 				ctx.Stream.SaveState()
-				setFillColor(ctx.Stream, *word.BackgroundColor)
+				setFillColorAlpha(ctx, *word.BackgroundColor)
 				ctx.Stream.Rectangle(bgX, rectY, highlightW, rectH)
 				ctx.Stream.Fill()
 				ctx.Stream.RestoreState()
@@ -149,6 +163,16 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 			}
 			continue
 		}
+		if word.drawsNothing() {
+			if i < len(words)-1 {
+				if align == AlignJustify && !isLast {
+					curX += word.Width + extraSpace
+				} else {
+					curX += word.Width + word.SpaceAfter
+				}
+			}
+			continue
+		}
 
 		if word.Color != curColor {
 			setFillColor(ctx.Stream, word.Color)
@@ -176,6 +200,14 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 			ctx.Stream.BeginMarkedContentActualText(word.OriginalText)
 		}
 
+		// A translucent text colour sets its opacity for this word only:
+		// q/Q may not appear inside a text object, so they wrap it.
+		wordAlpha := word.Color.translucent() && ctx.Page != nil
+		if wordAlpha {
+			ctx.Stream.SaveState()
+			ctx.Stream.SetExtGState(registerOpacity(ctx.Page, word.Color.Alpha))
+		}
+
 		ctx.Stream.BeginText()
 		resName := registerFont(ctx.Page, word)
 		ctx.Stream.SetFont(resName, word.FontSize)
@@ -194,6 +226,9 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 			ctx.Stream.SetCharSpacing(0)
 		}
 		ctx.Stream.EndText()
+		if wordAlpha {
+			ctx.Stream.RestoreState()
+		}
 
 		if emitActualText {
 			ctx.Stream.EndMarkedContent()
@@ -231,7 +266,7 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 				if word.DecorationColor != nil && next.DecorationColor != nil {
 					sameColor = *word.DecorationColor == *next.DecorationColor
 				}
-				if sharedDecoration != 0 && sameLink && sameColor {
+				if sharedDecoration != 0 && sameLink && sameColor && !next.drawsNothing() {
 					// Draw the per-word portion (full decoration set) at
 					// natural width first, then draw the shared subset
 					// extended through the trailing space.
@@ -247,6 +282,13 @@ func drawTextLine(ctx DrawContext, words []Word, x, baselineY, maxWidth float64,
 
 		curX += advance
 	}
+}
+
+// drawsNothing reports whether word takes its width in the line and draws
+// nothing: it is hidden, or its font size is zero, at which no glyph has
+// any extent.
+func (w Word) drawsNothing() bool {
+	return w.InlineBlock == nil && (w.Hidden || w.FontSize <= 0)
 }
 
 // drawWordStandard emits a standard-font word with optional TJ kerning.
@@ -801,7 +843,7 @@ func drawWavyLine(stream *content.Stream, x, y, width, amplitude float64) {
 // drawBackground draws a filled rectangle behind a line.
 func drawBackground(ctx DrawContext, bg Color, x, topY, width, height float64) {
 	ctx.Stream.SaveState()
-	setFillColor(ctx.Stream, bg)
+	setFillColorAlpha(ctx, bg)
 	ctx.Stream.Rectangle(x, topY-height, width, height)
 	ctx.Stream.Fill()
 	ctx.Stream.RestoreState()
@@ -987,6 +1029,7 @@ func drawOutline(ctx DrawContext, width float64, style string, color Color, offs
 // indexed [TL, TR, BR, BL]. Falls back to straight borders when border styles
 // differ per side.
 func drawRoundedBorders(stream *content.Stream, borders CellBorders, x, y, w, h float64, rx, ry [4]float64) {
+	borders = borders.painted()
 	// If all borders are the same, draw a single rounded rect stroke.
 	if borders.Top.Width > 0 && borders.Top == borders.Right &&
 		borders.Top == borders.Bottom && borders.Top == borders.Left {

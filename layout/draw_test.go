@@ -79,7 +79,7 @@ func TestDrawBoxShadow(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -109,7 +109,7 @@ func TestDrawTextShadow(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(p)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -135,7 +135,7 @@ func TestDrawOutline(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -164,7 +164,7 @@ func TestDrawColumnRules(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(cols)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -193,7 +193,7 @@ func TestActualTextArabicWord(t *testing.T) {
 	const input = "\u0633\u0644\u0627\u0645"
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph(input, font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("no pages produced")
 	}
@@ -220,7 +220,7 @@ func TestActualTextArabicWord(t *testing.T) {
 func TestActualTextLatinUnchanged(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph("Hello world", font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("no pages produced")
 	}
@@ -237,7 +237,7 @@ func TestActualTextOptOut(t *testing.T) {
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.SetActualText(false)
 	r.Add(NewParagraph(input, font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("no pages produced")
 	}
@@ -257,7 +257,7 @@ func TestActualTextMixedArabicLatin(t *testing.T) {
 	const input = "Hello \u0633\u0644\u0627\u0645 world"
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(NewParagraph(input, font.Helvetica, 12))
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("no pages produced")
 	}
@@ -405,7 +405,7 @@ func TestDrawSaveRestoreBalance(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(d)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}

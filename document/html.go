@@ -109,33 +109,27 @@ func (d *Document) AddConvertResult(result *foliohtml.ConvertResult) error {
 	// Apply margin boxes from @page rules.
 	if pc := result.PageConfig; pc != nil {
 		if len(pc.MarginBoxes) > 0 {
-			boxes := make(map[string]layout.MarginBox)
-			for name, mbc := range pc.MarginBoxes {
-				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded}
-			}
-			d.SetMarginBoxes(boxes)
+			d.SetMarginBoxes(layoutMarginBoxes(pc.MarginBoxes))
 		}
 		if pc.First != nil && len(pc.First.MarginBoxes) > 0 {
-			boxes := make(map[string]layout.MarginBox)
-			for name, mbc := range pc.First.MarginBoxes {
-				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded}
-			}
-			d.SetFirstMarginBoxes(boxes)
+			d.SetFirstMarginBoxes(layoutMarginBoxes(pc.First.MarginBoxes))
 		}
 		if pc.Left != nil && len(pc.Left.MarginBoxes) > 0 {
-			boxes := make(map[string]layout.MarginBox)
-			for name, mbc := range pc.Left.MarginBoxes {
-				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded}
-			}
-			d.SetLeftMarginBoxes(boxes)
+			d.SetLeftMarginBoxes(layoutMarginBoxes(pc.Left.MarginBoxes))
 		}
 		if pc.Right != nil && len(pc.Right.MarginBoxes) > 0 {
-			boxes := make(map[string]layout.MarginBox)
-			for name, mbc := range pc.Right.MarginBoxes {
-				boxes[name] = layout.MarginBox{Content: mbc.Content, FontSize: mbc.FontSize, Color: mbc.Color, HasColor: mbc.HasColor, Font: mbc.Font, Embedded: mbc.Embedded}
-			}
-			d.SetRightMarginBoxes(boxes)
+			d.SetRightMarginBoxes(layoutMarginBoxes(pc.Right.MarginBoxes))
 		}
+	}
+
+	// An absolute item's containing block is the initial containing
+	// block, so it belongs on the page where this HTML's flow starts.
+	// When this result opens the document's flow, that is the first flow
+	// page; otherwise the page is not known here and the item goes on the
+	// last page.
+	absPage := -1
+	if len(d.elements) == 0 && len(result.Elements) > 0 {
+		absPage = 0
 	}
 
 	// Add all normal-flow elements.
@@ -148,7 +142,7 @@ func (d *Document) AddConvertResult(result *foliohtml.ConvertResult) error {
 			x:            abs.X,
 			y:            abs.Y,
 			width:        abs.Width,
-			pageIndex:    -1,
+			pageIndex:    absPage,
 			rightAligned: abs.RightAligned,
 			zIndex:       abs.ZIndex,
 			fixed:        abs.Fixed,
@@ -200,4 +194,24 @@ func (d *Document) AddHTMLTemplateFuncs(tmplStr string, funcs template.FuncMap, 
 		return fmt.Errorf("document: execute template: %w", err)
 	}
 	return d.AddHTML(buf.String(), opts)
+}
+
+// layoutMarginBoxes converts parsed @page margin boxes to the renderer's.
+func layoutMarginBoxes(src map[string]foliohtml.MarginBoxContent) map[string]layout.MarginBox {
+	boxes := make(map[string]layout.MarginBox, len(src))
+	for name, mbc := range src {
+		boxes[name] = layout.MarginBox{
+			Content:  mbc.Content,
+			FontSize: mbc.FontSize,
+			Color:    mbc.Color,
+			HasColor: mbc.HasColor,
+			Font:     mbc.Font,
+			Embedded: mbc.Embedded,
+			Fallback: mbc.Fallback,
+			NoWrap:   mbc.NoWrap,
+			Clip:     mbc.Clip,
+			Ellipsis: mbc.Ellipsis,
+		}
+	}
+	return boxes
 }

@@ -180,17 +180,14 @@ func SignPDF(pdfBytes []byte, opts Options) ([]byte, error) {
 		return nil, fmt.Errorf("sign: %w", err)
 	}
 
-	// Get TSA token if needed (B-T and above).
-	var tsaToken []byte
-	if opts.Level >= LevelBT && opts.TSAClient != nil {
-		tsaToken, err = opts.TSAClient.Timestamp(digest, opts.Signer.Algorithm().HashFunc())
-		if err != nil {
-			return nil, fmt.Errorf("sign: TSA timestamp: %w", err)
-		}
+	// B-T and above timestamp the signature created inside buildCMS.
+	var tsaClient *TSAClient
+	if opts.Level >= LevelBT {
+		tsaClient = opts.TSAClient
 	}
 
 	// Build the CMS detached signature.
-	cmsSig, err := buildCMS(digest, opts.Signer, signingTime, tsaToken)
+	cmsSig, err := buildCMS(digest, opts.Signer, signingTime, tsaClient)
 	if err != nil {
 		return nil, fmt.Errorf("sign: build CMS: %w", err)
 	}
@@ -373,25 +370,16 @@ func buildPageWithWidget(r *reader.PdfReader, pageDict *core.PdfDictionary, widg
 func buildAcroForm(r *reader.PdfReader, sigFieldObjNum int) *core.PdfDictionary {
 	d := core.NewPdfDictionary()
 
-	// Collect existing fields from prior AcroForm (if any).
+	// Collect existing fields from prior AcroForm (if any). Both the
+	// AcroForm and its /Fields array may be indirect references.
 	fields := core.NewPdfArray(core.NewPdfIndirectReference(sigFieldObjNum, 0))
 	if catalog := r.Catalog(); catalog != nil {
-		if af := catalog.Get("AcroForm"); af != nil {
+		if af, err := r.ResolveObject(catalog.Get("AcroForm")); err == nil {
 			if afDict, ok := af.(*core.PdfDictionary); ok {
-				if existingFields, ok := afDict.Get("Fields").(*core.PdfArray); ok {
-					for _, f := range existingFields.All() {
-						fields.Add(f)
-					}
-				}
-			}
-			// Also try resolving indirect reference to AcroForm.
-			if afRef, ok := af.(*core.PdfIndirectReference); ok {
-				if resolved, err := r.ResolveObject(afRef); err == nil {
-					if afDict, ok := resolved.(*core.PdfDictionary); ok {
-						if existingFields, ok := afDict.Get("Fields").(*core.PdfArray); ok {
-							for _, f := range existingFields.All() {
-								fields.Add(f)
-							}
+				if fieldsObj, err := r.ResolveObject(afDict.Get("Fields")); err == nil {
+					if existingFields, ok := fieldsObj.(*core.PdfArray); ok {
+						for _, f := range existingFields.All() {
+							fields.Add(f)
 						}
 					}
 				}

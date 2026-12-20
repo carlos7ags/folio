@@ -60,9 +60,13 @@ func (ef *EmbeddedFont) ResetGlyphs() {
 // EncodeString converts a Unicode string to glyph IDs encoded as
 // big-endian uint16 pairs (Identity-H encoding). It also records
 // which glyphs are used for subsetting and ToUnicode generation.
+// Default-ignorable characters (see [IsDefaultIgnorable]) are left out.
 func (ef *EmbeddedFont) EncodeString(s string) []byte {
 	var buf []byte
 	for _, r := range s {
+		if IsDefaultIgnorable(r) {
+			continue
+		}
 		gid := ef.face.GlyphIndex(r)
 		ef.usedGlyphs[gid] = r
 		buf = append(buf, byte(gid>>8), byte(gid&0xFF))

@@ -15,7 +15,7 @@ func TestAreaBreakForcesNewPage(t *testing.T) {
 	r.Add(NewAreaBreak())
 	r.Add(NewParagraph("Page two content", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 2 {
 		t.Fatalf("expected 2 pages, got %d", len(pages))
 	}
@@ -36,7 +36,7 @@ func TestAreaBreakAtStart(t *testing.T) {
 	r.Add(NewAreaBreak())
 	r.Add(NewParagraph("Should be on page two", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 2 {
 		t.Fatalf("expected 2 pages, got %d", len(pages))
 	}
@@ -50,7 +50,7 @@ func TestAreaBreakMultiple(t *testing.T) {
 	r.Add(NewAreaBreak())
 	r.Add(NewParagraph("Three", font.Helvetica, 12))
 
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 3 {
 		t.Fatalf("expected 3 pages, got %d", len(pages))
 	}

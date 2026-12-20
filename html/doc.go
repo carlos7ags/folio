@@ -98,7 +98,10 @@
 // Local references (images, fonts, linked stylesheets, background-image url())
 // resolve through [Options.BaseFS] — an os.DirFS, embed.FS, or fstest.MapFS;
 // when nil, local references fail and assets must be inlined as data: URIs.
-// Set [Options.FallbackFontPath] for glyphs outside WinAnsiEncoding.
+// Set [Options.FallbackFontPath], or [Options.FallbackFonts] with fonts parsed
+// once, for glyphs outside WinAnsiEncoding. Without either, a font is looked
+// for in common system locations; set [Options.NoSystemFonts] for output that
+// does not depend on the host.
 //
 // A failed asset load is logged ([Options.Logger]) and skipped by default, so
 // broken paths silently degrade output. Set [Options.StrictAssets] to return

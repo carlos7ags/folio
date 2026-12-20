@@ -3032,7 +3032,7 @@ func TestPageBreakInsideAvoidRenderer(t *testing.T) {
 	r := layout.NewRenderer(612, 200, margins) // very short page (160pt content area)
 	r.Add(p1)
 	r.Add(div2)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 
 	// p1 takes some space, then div2 doesn't fit and has KeepTogether.
 	// It should move to page 2 rather than splitting.
@@ -4293,9 +4293,11 @@ func TestProcessWhitespace(t *testing.T) {
 	}{
 		{"hello    world", "normal", "hello world"},
 		{"hello    world\nsecond", "normal", "hello world second"},
-		{"hello    world", "pre", "hello    world"},
-		{"hello    world\nsecond", "pre", "hello    world\nsecond"},
+		{"hello    world", "pre", "hello\u00a0\u00a0\u00a0 world"},
+		{"hello    world\nsecond", "pre", "hello\u00a0\u00a0\u00a0 world\nsecond"},
+		{"a b\n  c", "pre-wrap", "a b\n\u00a0\u00a0c"},
 		{"hello    world\nsecond", "pre-line", "hello world\nsecond"},
+		{"a\u00a0\u00a0 b", "normal", "a\u00a0\u00a0 b"},
 	}
 	for _, tt := range tests {
 		got := processWhitespace(tt.input, tt.ws)
@@ -4939,7 +4941,7 @@ func TestTableCellBorderRadiusSeparate(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -5007,7 +5009,7 @@ func TestTableCellBorderRadiusCollapseStillCollapses(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -5035,7 +5037,7 @@ func TestTableCellBorderRadiusAPI(t *testing.T) {
 	// Render through full pipeline.
 	r := layout.NewRenderer(612, 792, layout.Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(tbl)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -7504,7 +7506,7 @@ func TestParseTransformWithCalc(t *testing.T) {
 			// Pre-fix the outer extractor would truncate the calc, leaving
 			// dangling `, 0)` mis-parsed. Post-fix both functions parse.
 			wantOps: []layout.TransformOp{
-				{Type: "rotate", Values: [2]float64{45, 0}},
+				{Type: "rotate", Values: [2]float64{-45, 0}},
 				{Type: "translate", Values: [2]float64{15, 0}},
 			},
 		},
@@ -7565,13 +7567,13 @@ func TestParseTransformWithCalc(t *testing.T) {
 			},
 		},
 		{
-			name: "rotate(calc(45deg + 45deg)) resolves to 90deg",
+			name: "rotate(calc(45deg + 45deg)) resolves to -90deg in PDF coordinates",
 			// Closes #274. Pre-fix parseAngle was calc-blind and this
 			// resolved to 0; the new calc-aware parser walks the
 			// expression tree with angle-native leaves.
 			val: "rotate(calc(45deg + 45deg))",
 			wantOps: []layout.TransformOp{
-				{Type: "rotate", Values: [2]float64{90, 0}},
+				{Type: "rotate", Values: [2]float64{-90, 0}},
 			},
 		},
 		{
@@ -8425,7 +8427,7 @@ func TestConvertTableCellBorderStyleHiddenOnly(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -9446,7 +9448,7 @@ func TestTablePercentageCellWidthInsideConstrainedFlex(t *testing.T) {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page, got %d", len(pages))
 	}

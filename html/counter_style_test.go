@@ -109,7 +109,7 @@ func renderStreamText(t *testing.T, elems []layout.Element) string {
 	for _, e := range elems {
 		r.Add(e)
 	}
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least one rendered page")
 	}

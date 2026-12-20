@@ -4,6 +4,7 @@
 package layout
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -28,6 +29,25 @@ type Border struct {
 	Width float64     // line width in points (0 = no border)
 	Color Color       // stroke color
 	Style BorderStyle // line style (default: solid)
+	// Transparent marks a border whose color is fully transparent (CSS
+	// transparent, or a color with zero alpha): it keeps its width in
+	// layout and in border-collapse conflict resolution, and paints
+	// nothing.
+	Transparent bool
+}
+
+// painted returns b as it is drawn: no border when b is transparent.
+func (b Border) painted() Border {
+	if b.Transparent {
+		return Border{}
+	}
+	return b
+}
+
+// painted returns the borders as they are drawn: a transparent side is
+// drawn as no border, and the other sides are unchanged.
+func (b CellBorders) painted() CellBorders {
+	return CellBorders{Top: b.Top.painted(), Right: b.Right.painted(), Bottom: b.Bottom.painted(), Left: b.Left.painted()}
 }
 
 // CellBorders holds the four borders of a cell or container.
@@ -92,6 +112,30 @@ type Cell struct {
 	hintW        float64    // CSS width hint in points (0 = not set)
 	hintWUnit    *UnitValue // lazy width hint (overrides hintW when set; resolved at layout time)
 	borderRadius [4]float64 // corner radii [TL, TR, BR, BL] (points, 0 = sharp)
+
+	// contentH memoizes the height content consumes at width contentHAt.
+	// A table split across pages hands its remaining rows, with these
+	// same cells, to a continuation table that measures them again on
+	// every page; without the memo, laying out a long table measures
+	// each cell once per page before it, which grows with the square of
+	// the row count.
+	contentH, contentHAt float64
+	contentHOK           bool
+
+	// borderBox is true when the cell's borders are part of its box, as
+	// in the separated borders model: they take space in the row and
+	// column, and are drawn inside the box.
+	borderBox bool
+}
+
+// contentHeight returns the height the cell's content consumes at width.
+func (c *Cell) contentHeight(width float64) float64 {
+	if !c.contentHOK || c.contentHAt != width {
+		c.contentH = measureConsumed(c.content, width)
+		c.contentHAt = width
+		c.contentHOK = true
+	}
+	return c.contentH
 }
 
 // SetWidthHint sets the CSS width hint for this cell (in points).
@@ -166,11 +210,56 @@ func (c *Cell) padLeft() float64 {
 	return c.padding
 }
 
+// borderWidth returns the width b takes in a cell box: zero for no
+// border.
+func borderWidth(b Border) float64 {
+	if b.Style == BorderNone || b.Style == BorderHidden || b.Width <= 0 {
+		return 0
+	}
+	return b.Width
+}
+
+// insetTop returns the distance from the top of the cell box to its
+// content: the top padding, plus the top border in the separated model.
+func (c *Cell) insetTop() float64 {
+	if c.borderBox {
+		return c.padTop() + borderWidth(c.borders.Top)
+	}
+	return c.padTop()
+}
+
+// insetRight is insetTop for the right side.
+func (c *Cell) insetRight() float64 {
+	if c.borderBox {
+		return c.padRight() + borderWidth(c.borders.Right)
+	}
+	return c.padRight()
+}
+
+// insetBottom is insetTop for the bottom side.
+func (c *Cell) insetBottom() float64 {
+	if c.borderBox {
+		return c.padBottom() + borderWidth(c.borders.Bottom)
+	}
+	return c.padBottom()
+}
+
+// insetLeft is insetTop for the left side.
+func (c *Cell) insetLeft() float64 {
+	if c.borderBox {
+		return c.padLeft() + borderWidth(c.borders.Left)
+	}
+	return c.padLeft()
+}
+
 // SetBorders sets the cell borders.
 func (c *Cell) SetBorders(b CellBorders) *Cell {
 	c.borders = b
 	return c
 }
+
+// Borders returns the cell's borders.
+func (c *Cell) Borders() CellBorders { return c.borders }
 
 // SetBorderRadius sets a uniform corner radius on all four corners.
 func (c *Cell) SetBorderRadius(r float64) *Cell {
@@ -242,6 +331,44 @@ type Row struct {
 	cells    []*Cell
 	isHeader bool
 	isFooter bool
+
+	keepWithPrevious bool // CSS break-before: avoid
+	keepWithNext     bool // CSS break-after: avoid
+	breakBefore      bool // CSS break-before: page
+	breakAfter       bool // CSS break-after: page
+}
+
+// SetBreakBefore starts a new page before the row (CSS break-before: page)
+// when the row is not the first body row on its page. The header rows
+// repeat on the new page. It has no effect on header and footer rows, nor
+// inside a rowspan group.
+func (r *Row) SetBreakBefore(v bool) *Row {
+	r.breakBefore = v
+	return r
+}
+
+// SetBreakAfter starts a new page after the row (CSS break-after: page)
+// when another body row follows it. It has no effect on header and footer
+// rows, nor inside a rowspan group.
+func (r *Row) SetBreakAfter(v bool) *Row {
+	r.breakAfter = v
+	return r
+}
+
+// SetKeepWithPrevious keeps the row on the same page as the body row before
+// it (CSS break-before: avoid), unless the rows kept together cannot fit on
+// one page. It has no effect on header and footer rows.
+func (r *Row) SetKeepWithPrevious(v bool) *Row {
+	r.keepWithPrevious = v
+	return r
+}
+
+// SetKeepWithNext keeps the row on the same page as the body row after it
+// (CSS break-after: avoid), unless the rows kept together cannot fit on
+// one page. It has no effect on header and footer rows.
+func (r *Row) SetKeepWithNext(v bool) *Row {
+	r.keepWithNext = v
+	return r
 }
 
 // AddCell adds a cell with text using a standard font.
@@ -305,6 +432,12 @@ type Table struct {
 	cellSpacingV   float64     // vertical spacing between cells (CSS border-spacing)
 	direction      Direction   // text direction; RTL reverses column order
 
+	// boxBorders are drawn around the table as a whole (the CSS border of
+	// the table box), outside its cells. boxContinued marks the part of a
+	// table carried to another page, whose top border was drawn already.
+	boxBorders   CellBorders
+	boxContinued bool
+
 	// resolveColWidths memo, keyed by the maxWidth it was computed at.
 	// A table spanning N pages would otherwise re-measure every cell's
 	// text on every continuation page (each continuation table contains
@@ -331,6 +464,16 @@ func (t *Table) Rows() []*Row { return t.rows }
 // Cells returns the row's cells in order. Provided for testing.
 func (r *Row) Cells() []*Cell { return r.cells }
 
+// SetBoxBorders sets the borders drawn around the table as a whole,
+// outside its cells, each on its own side. The borders take space: the
+// cells are laid out inside them. Where a page breaks the table, the top
+// border is drawn above the first part and the bottom border below the
+// last; the side borders run along every part.
+func (t *Table) SetBoxBorders(b CellBorders) *Table {
+	t.boxBorders = b
+	return t
+}
+
 // SetColumnWidths sets explicit column widths in points.
 // If not set, columns are distributed equally within the available width.
 func (t *Table) SetColumnWidths(widths []float64) *Table {
@@ -347,7 +490,19 @@ func (t *Table) SetColumnWidths(widths []float64) *Table {
 // and the bottom border of each cell except the last row.
 func (t *Table) SetBorderCollapse(enabled bool) *Table {
 	t.borderCollapse = enabled
+	t.colWidthsValid = false
 	return t
+}
+
+// applyBorderModel marks every cell's borders as part of its box in the
+// separated borders model. Under border-collapse a border is centered on
+// the grid line between two cells instead.
+func (t *Table) applyBorderModel() {
+	for _, row := range t.rows {
+		for _, c := range row.cells {
+			c.borderBox = !t.borderCollapse
+		}
+	}
 }
 
 // BorderCollapse reports whether border-collapse is enabled.
@@ -530,6 +685,7 @@ func (t *Table) resolveColWidths(maxWidth float64) []float64 {
 // resolveColWidthsUncached does the actual width-resolution work; see
 // resolveColWidths for the memoization wrapper.
 func (t *Table) resolveColWidthsUncached(maxWidth float64) []float64 {
+	t.applyBorderModel()
 	nCols := t.numCols()
 	if nCols == 0 {
 		return nil
@@ -576,6 +732,7 @@ func (t *Table) resolveColWidthsUncached(maxWidth float64) []float64 {
 func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 	colMin := make([]float64, nCols)
 	colMax := make([]float64, nCols)
+	colHinted := make([]bool, nCols)
 
 	// First pass: measure single-column cells.
 	for _, row := range t.rows {
@@ -596,7 +753,19 @@ func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 			if maxW > colMax[col] {
 				colMax[col] = maxW
 			}
+			if cell.hasWidthHint(maxWidth) {
+				colHinted[col] = true
+			}
 			col++
+		}
+	}
+
+	// A width on any cell of a column sets the column's width, as long as
+	// it is not below the column's minimum: the wider content of the
+	// column's other cells wraps inside it.
+	for i, hinted := range colHinted {
+		if hinted {
+			colMax[i] = colMin[i]
 		}
 	}
 
@@ -671,12 +840,16 @@ func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 		return widths
 	}
 
-	if totalMax <= maxWidth {
+	// Percentage widths that sum to 100% add up to the available width
+	// only up to rounding, so the comparisons allow for it.
+	const tolerance = 1e-6
+	if totalMax <= maxWidth+tolerance {
 		// Everything fits at max width — no wrapping.
 		copy(widths, colMax)
-	} else if totalMin >= maxWidth {
-		// Can't even fit minimums — use them and accept overflow.
-		copy(widths, colMin)
+	} else if totalMin >= maxWidth-tolerance {
+		// The minimums do not fit: cap the widest columns so the table
+		// fits, and let their content break inside words.
+		capColumnsToFit(widths, colMin, maxWidth)
 	} else {
 		// Distribute extra space proportionally.
 		extra := maxWidth - totalMin
@@ -694,13 +867,46 @@ func (t *Table) computeAutoWidths(nCols int, maxWidth float64) []float64 {
 	return widths
 }
 
+// capColumnsToFit sets widths to min(colMin[i], c), with the cap c chosen
+// so the widths sum to total: columns narrower than c keep their minimum
+// and only the widest ones shrink, so a single very long word does not
+// squeeze every other column. Requires sum(colMin) >= total.
+func capColumnsToFit(widths, colMin []float64, total float64) {
+	sorted := slices.Clone(colMin)
+	slices.Sort(sorted)
+	remaining := total
+	// Rounding can leave the minimums a hair under total; no column then
+	// needs capping.
+	c := sorted[len(sorted)-1]
+	for i, w := range sorted {
+		left := float64(len(sorted) - i)
+		if w*left >= remaining {
+			c = remaining / left
+			break
+		}
+		remaining -= w
+	}
+	for i, w := range colMin {
+		widths[i] = min(w, c)
+	}
+}
+
+// hasWidthHint reports whether cellIntrinsicWidths sizes cell by its
+// width hint rather than by its content.
+func (c *Cell) hasWidthHint(availWidth float64) bool {
+	if c.hintWUnit != nil && c.hintWUnit.Resolve(availWidth) > 0 {
+		return true
+	}
+	return c.hintW > 0
+}
+
 // cellIntrinsicWidths returns the min and max content widths for a cell,
 // accounting for padding. availWidth is the table's available width, used
 // to resolve lazy UnitValue hints (percentages) against the actual table
 // size rather than whatever container width was current when the cell
 // was constructed.
 func cellIntrinsicWidths(cell *Cell, availWidth float64) (minW, maxW float64) {
-	pad := cell.padLeft() + cell.padRight()
+	pad := cell.insetLeft() + cell.insetRight()
 
 	// Lazy UnitValue hint (e.g. percentage) resolves against the
 	// table's actual maxWidth. This is the path used by the HTML
@@ -788,108 +994,143 @@ type gridRow struct {
 	height   float64
 	isHeader bool
 	isFooter bool
+
+	keepWithPrevious bool
+	keepWithNext     bool
+	breakBefore      bool
+	breakAfter       bool
 }
 
 // buildGrid converts the builder rows into a flat grid with computed sizes.
 func (t *Table) buildGrid(colWidths []float64) []gridRow {
+	grid, _ := t.buildGridUpTo(colWidths, math.Inf(1))
+	return grid
+}
+
+// buildGridUpTo is buildGrid for a layout pass whose area is limit tall.
+// Once the rows built so far are taller than limit and no rowspan is
+// open, the remaining body rows cannot be placed in this pass: they are
+// left out, the trailing footer rows are still built, and truncated is
+// true. A long table split across pages is laid out once per page, each
+// time with the rows that did not fit before, so building every
+// remaining row on each pass costs the square of the row count.
+func (t *Table) buildGridUpTo(colWidths []float64, limit float64) (grid []gridRow, truncated bool) {
 	nCols := len(colWidths)
-	// Track which cells in the grid are occupied (by rowspan from above).
-	// occupied[row][col] = true if occupied by a spanning cell from a previous row.
-	// We build this dynamically as we process rows.
-	// colOccupied tracks how many more rows each column is occupied for.
+	// colOccupied tracks how many more rows each column is occupied for
+	// by a rowspan from a previous row.
 	colOccupied := make([]int, nCols)
 
-	var grid []gridRow
+	footerStart := len(t.rows)
+	for footerStart > 0 && t.rows[footerStart-1].isFooter {
+		footerStart--
+	}
 
-	for rIdx, row := range t.rows {
-		gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter}
-		cellIdx := 0
-		col := 0
-
-		for col < nCols && cellIdx < len(row.cells) {
-			// Skip columns occupied by rowspan from above.
-			for col < nCols && colOccupied[col] > 0 {
-				colOccupied[col]--
-				col++
-			}
-			if col >= nCols {
-				break
-			}
-			if cellIdx >= len(row.cells) {
-				break
-			}
-
-			cell := row.cells[cellIdx]
-			colspan := min(cell.colspan, nCols-col)
-
-			// Rowspan clipped to the table's actual row count, so a
-			// spanning cell's true bottom edge (used by resolveBorders)
-			// is never mistaken for an earlier row.
-			rowspan := cell.rowspan
-			if rowspan < 1 {
-				rowspan = 1
-			}
-			rowSpanCount := min(rowspan, len(t.rows)-rIdx)
-
-			// Compute span width. A spanning cell also covers the
-			// border-spacing gaps between the columns it spans (CSS 2.1
-			// §17.6.1), so add (colspan-1) gaps; otherwise its box stops
-			// short of the last spanned column's right edge.
-			spanW := 0.0
-			for c := col; c < col+colspan; c++ {
-				spanW += colWidths[c]
-			}
-			if colspan > 1 {
-				spanW += float64(colspan-1) * t.effectiveSpacingH()
-			}
-
-			gr.cells = append(gr.cells, gridCell{
-				cell:         cell,
-				col:          col,
-				row:          rIdx,
-				spanWidth:    spanW,
-				colSpanCount: colspan,
-				rowSpanCount: rowSpanCount,
-			})
-
-			// Mark rowspan occupancy for future rows.
-			if cell.rowspan > 1 {
-				for c := col; c < col+colspan; c++ {
-					colOccupied[c] = cell.rowspan - 1
-				}
-			}
-
-			col += colspan
-			cellIdx++
+	sv := t.effectiveSpacingV()
+	used := 0.0
+	for rIdx := 0; rIdx < len(t.rows); rIdx++ {
+		row := t.rows[rIdx]
+		if used > limit && rIdx < footerStart && !row.isHeader && !slices.ContainsFunc(colOccupied, func(n int) bool { return n > 0 }) {
+			truncated = true
+			rIdx = footerStart - 1
+			continue
 		}
-
-		// Decrement rowspan occupancy for any remaining columns not visited.
-		for col < nCols {
-			if colOccupied[col] > 0 {
-				colOccupied[col]--
-			}
-			col++
-		}
-
-		// Compute row height: tallest cell content + padding. Rowspanning
-		// cells are excluded here so they don't inflate their starting row;
-		// their height is distributed across the spanned rows below.
-		maxH := 0.0
-		for i := range gr.cells {
-			h := t.cellContentHeight(&gr.cells[i])
-			if gr.cells[i].cell.rowspan > 1 {
-				continue
-			}
-			if h > maxH {
-				maxH = h
-			}
-		}
-		gr.height = maxH
+		gr := t.buildGridRow(row, rIdx, len(grid), colWidths, colOccupied)
 		grid = append(grid, gr)
+		used += sv + gr.height
 	}
 
 	t.resolveRowspanHeights(grid)
-	return grid
+	return grid, truncated
+}
+
+// buildGridRow builds the grid row for t.rows[rIdx], placed at grid
+// index gIdx, and advances colOccupied past it.
+func (t *Table) buildGridRow(row *Row, rIdx, gIdx int, colWidths []float64, colOccupied []int) gridRow {
+	nCols := len(colWidths)
+	gr := gridRow{isHeader: row.isHeader, isFooter: row.isFooter, keepWithPrevious: row.keepWithPrevious, keepWithNext: row.keepWithNext, breakBefore: row.breakBefore, breakAfter: row.breakAfter}
+	cellIdx := 0
+	col := 0
+
+	for col < nCols && cellIdx < len(row.cells) {
+		// Skip columns occupied by rowspan from above.
+		for col < nCols && colOccupied[col] > 0 {
+			colOccupied[col]--
+			col++
+		}
+		if col >= nCols {
+			break
+		}
+		if cellIdx >= len(row.cells) {
+			break
+		}
+
+		cell := row.cells[cellIdx]
+		colspan := min(cell.colspan, nCols-col)
+
+		// Rowspan clipped to the table's actual row count, so a
+		// spanning cell's true bottom edge (used by resolveBorders)
+		// is never mistaken for an earlier row.
+		rowspan := cell.rowspan
+		if rowspan < 1 {
+			rowspan = 1
+		}
+		rowSpanCount := min(rowspan, len(t.rows)-rIdx)
+
+		// Compute span width. A spanning cell also covers the
+		// border-spacing gaps between the columns it spans (CSS 2.1
+		// §17.6.1), so add (colspan-1) gaps; otherwise its box stops
+		// short of the last spanned column's right edge.
+		spanW := 0.0
+		for c := col; c < col+colspan; c++ {
+			spanW += colWidths[c]
+		}
+		if colspan > 1 {
+			spanW += float64(colspan-1) * t.effectiveSpacingH()
+		}
+
+		gr.cells = append(gr.cells, gridCell{
+			cell:         cell,
+			col:          col,
+			row:          gIdx,
+			spanWidth:    spanW,
+			colSpanCount: colspan,
+			rowSpanCount: rowSpanCount,
+		})
+
+		// Mark rowspan occupancy for future rows.
+		if cell.rowspan > 1 {
+			for c := col; c < col+colspan; c++ {
+				colOccupied[c] = cell.rowspan - 1
+			}
+		}
+
+		col += colspan
+		cellIdx++
+	}
+
+	// Decrement rowspan occupancy for any remaining columns not visited.
+	for col < nCols {
+		if colOccupied[col] > 0 {
+			colOccupied[col]--
+		}
+		col++
+	}
+
+	// Compute row height: tallest cell content + padding. Rowspanning
+	// cells are excluded here so they don't inflate their starting row;
+	// their height is distributed across the spanned rows below.
+	maxH := 0.0
+	for i := range gr.cells {
+		h := t.cellContentHeight(&gr.cells[i])
+		if gr.cells[i].cell.rowspan > 1 {
+			continue
+		}
+		if h > maxH {
+			maxH = h
+		}
+	}
+	gr.height = maxH
+	return gr
 }
 
 // resolveRowspanHeights computes spanHeight for every rowspanning cell once
@@ -968,19 +1209,67 @@ func spanGroupStarts(grid []gridRow) []int {
 	return starts
 }
 
+// keepGroupStarts returns, for each grid row, the index of the first row of
+// the group it must share a page with: its rowspan group (spanStarts),
+// joined with the body rows before or after it that a break-before: avoid
+// or break-after: avoid binds it to. Header and footer rows are never
+// joined.
+func keepGroupStarts(grid []gridRow, spanStarts []int) []int {
+	starts := make([]int, len(grid))
+	for i := range grid {
+		starts[i] = i
+		if i == 0 {
+			continue
+		}
+		prev, cur := grid[i-1], grid[i]
+		body := !prev.isHeader && !prev.isFooter && !cur.isHeader && !cur.isFooter
+		if spanStarts[i] != i || (body && (prev.keepWithNext || cur.keepWithPrevious)) {
+			starts[i] = starts[i-1]
+		}
+	}
+	return starts
+}
+
+// forcedBreakBefore reports whether body row i starts a new page: it or the
+// body row before it forces a page break, it is not the first body row of
+// this pass, and it does not continue a rowspan group. A forced break wins
+// over break-before/after: avoid.
+func forcedBreakBefore(grid []gridRow, spanStarts []int, i, headerRowCount int) bool {
+	if i <= headerRowCount || spanStarts[i] != i {
+		return false
+	}
+	prev, cur := grid[i-1], grid[i]
+	if prev.isHeader || prev.isFooter || cur.isHeader || cur.isFooter {
+		return false
+	}
+	return cur.breakBefore || prev.breakAfter
+}
+
+// groupExtent returns the height of the group led by row i in starts,
+// counting the spacing between its rows, and the index after its last row.
+func groupExtent(grid []gridRow, starts []int, i int, sv float64) (height float64, end int) {
+	height = grid[i].height
+	end = i + 1
+	for end < len(grid) && starts[end] == i {
+		height += sv + grid[end].height
+		end++
+	}
+	return height, end
+}
+
 // cellContentHeight computes the height needed for a cell's content.
 // For Element cells, it also caches the laid-out lines in gc.
 func (t *Table) cellContentHeight(gc *gridCell) float64 {
 	cell := gc.cell
-	padH := cell.padTop() + cell.padBottom()
-	innerWidth := gc.spanWidth - cell.padLeft() - cell.padRight()
+	padH := cell.insetTop() + cell.insetBottom()
+	innerWidth := gc.spanWidth - cell.insetLeft() - cell.insetRight()
 	if innerWidth <= 0 {
 		return padH
 	}
 
 	// Element-based cell: delegate to the Element's PlanLayout.
 	if cell.content != nil {
-		return measureConsumed(cell.content, innerWidth) + padH
+		return cell.contentHeight(innerWidth) + padH
 	}
 
 	measurer := cellTextMeasurer(cell)
@@ -989,7 +1278,7 @@ func (t *Table) cellContentHeight(gc *gridCell) float64 {
 	}
 
 	// Count wrapped lines.
-	words := strings.Fields(cell.text)
+	words := strings.FieldsFunc(cell.text, isBreakingSpace)
 	if len(words) == 0 {
 		return cell.fontSize*1.2 + padH
 	}
@@ -1055,15 +1344,75 @@ func (t *Table) Layout(maxWidth float64) []Line {
 // PlanLayout implements Element. Tables split between rows — never inside a
 // rowspan group — repeating header rows on each new page.
 func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
+	b := t.boxBorders
+	top, bottom := borderWidth(b.Top), borderWidth(b.Bottom)
+	left, right := borderWidth(b.Left), borderWidth(b.Right)
+	if t.boxContinued {
+		top = 0
+		b.Top = Border{}
+	}
+	if top == 0 && bottom == 0 && left == 0 && right == 0 {
+		return t.planCells(area)
+	}
+
+	// Lay the cells out in the room the box borders leave. The bottom
+	// border is reserved on every page: which page ends the table is not
+	// known until its rows are placed.
+	inner := area
+	inner.Width = max(0, area.Width-left-right)
+	if area.Height > 0 && area.Height < 1e9 {
+		inner.Height = max(0, area.Height-top-bottom)
+	}
+	plan := t.planCells(inner)
+	if ov, ok := plan.Overflow.(*Table); ok {
+		ov.boxContinued = true
+	}
+	if plan.Status == LayoutNothing || len(plan.Blocks) != 1 {
+		return plan
+	}
+	if plan.Status != LayoutFull {
+		bottom = 0
+		b.Bottom = Border{}
+	}
+
+	nCols := t.numCols()
+	gridW := t.totalSpacingH(nCols)
+	for _, w := range t.resolveColWidths(inner.Width) {
+		gridW += w
+	}
+	box := &plan.Blocks[0]
+	for i := range box.Children {
+		box.Children[i].X += left
+		box.Children[i].Y += top
+	}
+	box.Height += top + bottom
+	plan.Consumed += top + bottom
+	boxW, boxH := gridW+left+right, box.Height
+	box.Draw = func(ctx DrawContext, absX, absTopY float64) {
+		drawCellBordersInside(ctx.Stream, b, absX, absTopY-boxH, boxW, boxH)
+	}
+	return plan
+}
+
+// planCells is PlanLayout without the table's box borders.
+func (t *Table) planCells(area LayoutArea) LayoutPlan {
 	if area.Height <= 0 {
 		return LayoutPlan{Status: LayoutNothing}
 	}
+	t.applyBorderModel()
 
 	colWidths := t.resolveColWidths(area.Width)
-	grid := t.buildGrid(colWidths)
+	grid, truncated := t.buildGridUpTo(colWidths, area.Height)
 	if len(grid) == 0 {
 		return LayoutPlan{Status: LayoutFull}
 	}
+	return t.planGrid(area, colWidths, grid, truncated)
+}
+
+// planGrid is PlanLayout over a built grid. When the grid was truncated
+// and every built row fits, which buildGridUpTo's limit makes unexpected,
+// it plans again over the full grid rather than drop the rows left out.
+func (t *Table) planGrid(area LayoutArea, colWidths []float64, grid []gridRow, truncated bool) LayoutPlan {
 
 	// Apply border-collapse: resolve competing borders on shared cell edges.
 	if t.borderCollapse {
@@ -1072,7 +1421,11 @@ func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
 
 	// groupStarts[i] is the first row of the rowspan group containing row
 	// i; a split must never land strictly inside a group (issue #362).
+	// keepStarts widens those groups by the rows break-before/after:
+	// avoid bind together; a split lands inside one only when it cannot
+	// fit on a page.
 	groupStarts := spanGroupStarts(grid)
+	keepStarts := keepGroupStarts(grid, groupStarts)
 
 	// Identify header rows (at start) and footer rows (at end).
 	var headerHeight float64
@@ -1116,6 +1469,10 @@ func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
 	// this page actually shows (see drawTableRowDirect's capRows param).
 	oversizeGroupEnd := -1
 	oversizeGroupLeader := -1
+	// keepOversizeEnd is the (exclusive) end of a keep group that cannot
+	// fit on a fresh page. Inside it, rows are kept only by their rowspan
+	// groups, checked below as when no row avoids a break.
+	keepOversizeEnd := -1
 
 	for i, gr := range grid {
 		// Skip footer rows in the main loop; they'll be appended at the end.
@@ -1136,31 +1493,28 @@ func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
 			reserveH = footerHeight
 		}
 
-		// Check if this row's span group fits (reserve space for footer if
+		if forcedBreakBefore(grid, groupStarts, i, headerRowCount) {
+			splitIdx = i
+			break
+		}
+
+		// Check if this row's keep group fits (reserve space for footer if
 		// splitting). A row that isn't its group's leader never triggers a
 		// split — the group's space was reserved when the leader was
-		// checked. For a span-free row the group is just the row itself,
-		// so this reduces to the plain per-row check.
-		if groupStarts[i] == i {
-			groupH := gr.height
-			groupEnd := i + 1
-			for k := i + 1; k < len(grid) && groupStarts[k] == i; k++ {
-				groupH += sv + grid[k].height
-				groupEnd = k + 1
-			}
+		// checked. For a row that is kept with no other, the group is just
+		// the row itself, so this reduces to the plain per-row check.
+		if keepStarts[i] == i && i >= keepOversizeEnd {
+			groupH, groupEnd := groupExtent(grid, keepStarts, i, sv)
+			_, spanEnd := groupExtent(grid, groupStarts, i, sv)
 			groupOverflows := curY+groupH+reserveH > area.Height && area.Height > 0
-			if groupOverflows && i == headerRowCount && groupEnd > i+1 {
-				// The group's leader is the first body row of this
-				// layout pass — i.e. this pass is starting fresh — and
-				// the multi-row group still doesn't fit. It can never fit
-				// on any page; fall back to per-row splitting inside it
-				// rather than overflowing every page forever (issue:
-				// rowspan group taller than a page). Restricted to genuine
-				// multi-row groups: for a span-free first body row this
-				// path would render the leader unconditionally, which is
-				// exactly the header-stranding the branch below prevents.
-				oversizeGroupEnd = groupEnd
-				oversizeGroupLeader = i
+			// A group bound only by rowspans that does not fit as the
+			// first body row of this pass is split as before (see below).
+			// A group bound by break avoidance is split only at the top
+			// of a page, where moving it would gain it no room; elsewhere
+			// the table moves to the next page.
+			onlySpans := groupEnd == spanEnd
+			if groupOverflows && i == headerRowCount && groupEnd > i+1 && (onlySpans || area.AtFragmentTop) {
+				keepOversizeEnd = groupEnd
 			} else if groupOverflows && i >= headerRowCount {
 				// Fit-check body rows including the FIRST one
 				// (i == headerRowCount): header rows are always placed
@@ -1171,6 +1525,29 @@ func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
 				// header-stranding guard after the loop defers the whole
 				// table to the next page. Header rows themselves
 				// (i < headerRowCount) never trigger a split.
+				splitIdx = i
+				break
+			}
+		}
+
+		// Inside a keep group too tall for a page, check each rowspan
+		// group on its own.
+		if i < keepOversizeEnd && groupStarts[i] == i {
+			groupH, groupEnd := groupExtent(grid, groupStarts, i, sv)
+			groupOverflows := curY+groupH+reserveH > area.Height && area.Height > 0
+			if groupOverflows && i == headerRowCount && groupEnd > i+1 {
+				// The group's leader is the first body row of this
+				// layout pass — i.e. this pass is starting fresh — and
+				// the multi-row group still doesn't fit. It can never fit
+				// on any page; fall back to per-row splitting inside it
+				// rather than overflowing every page forever (issue:
+				// rowspan group taller than a page). Restricted to genuine
+				// multi-row groups: for a span-free first body row this
+				// path would render the leader unconditionally, which is
+				// exactly the header-stranding the branch above prevents.
+				oversizeGroupEnd = groupEnd
+				oversizeGroupLeader = i
+			} else if groupOverflows && i >= headerRowCount {
 				splitIdx = i
 				break
 			}
@@ -1268,6 +1645,9 @@ func (t *Table) PlanLayout(area LayoutArea) LayoutPlan {
 	}
 
 	if splitIdx >= bodyEnd {
+		if truncated {
+			return t.planGrid(area, colWidths, t.buildGrid(colWidths), false)
+		}
 		return LayoutPlan{Status: LayoutFull, Consumed: curY, Blocks: wrapBlocks(blocks, curY)}
 	}
 
@@ -1364,7 +1744,7 @@ func buildOwnership(grid []gridRow, nCols int) [][]*gridCell {
 // spanning cell's own content across the split is a follow-up.
 func buildContinuationRow(grid []gridRow, nCols int, splitIdx int, orig *Row) *Row {
 	owner := buildOwnership(grid, nCols)
-	newRow := &Row{isHeader: orig.isHeader, isFooter: orig.isFooter}
+	newRow := &Row{isHeader: orig.isHeader, isFooter: orig.isFooter, keepWithPrevious: orig.keepWithPrevious, keepWithNext: orig.keepWithNext}
 	origIdx := 0
 	for col := 0; col < nCols; {
 		if gc := owner[splitIdx][col]; gc != nil && gc.row < splitIdx {
@@ -1553,6 +1933,7 @@ func resolveBorders(grid []gridRow, nCols int) {
 
 // drawCellBorders draws the four borders of a cell.
 func drawCellBorders(stream *content.Stream, borders CellBorders, x, y, w, h float64) {
+	borders = borders.painted()
 	// Top border: from top-left to top-right
 	drawStyledBorder(stream, borders.Top, x, y+h, x+w, y+h)
 	// Bottom border: from bottom-left to bottom-right
@@ -1561,6 +1942,19 @@ func drawCellBorders(stream *content.Stream, borders CellBorders, x, y, w, h flo
 	drawStyledBorder(stream, borders.Left, x, y, x, y+h)
 	// Right border: from bottom-right to top-right
 	drawStyledBorder(stream, borders.Right, x+w, y, x+w, y+h)
+}
+
+// drawCellBordersInside draws each border of a box as a band inside the
+// box's edge, as wide as the border, so it paints over neither the box's
+// neighbors nor its content (which the border insets keep clear of it).
+func drawCellBordersInside(stream *content.Stream, borders CellBorders, x, y, w, h float64) {
+	borders = borders.painted()
+	top, bottom := y+h-borderWidth(borders.Top)/2, y+borderWidth(borders.Bottom)/2
+	left, right := x+borderWidth(borders.Left)/2, x+w-borderWidth(borders.Right)/2
+	drawStyledBorder(stream, borders.Top, x, top, x+w, top)
+	drawStyledBorder(stream, borders.Bottom, x, bottom, x+w, bottom)
+	drawStyledBorder(stream, borders.Left, left, y, left, y+h)
+	drawStyledBorder(stream, borders.Right, right, y, right, y+h)
 }
 
 // drawCellBordersCollapsed draws a cell's borders under border-collapse,
@@ -1644,7 +2038,7 @@ func drawCellBordersCollapsed(stream *content.Stream, tbl *Table, grid []gridRow
 // x, y is bottom-left; w, h are dimensions; r is [TL, TR, BR, BL] radii.
 func drawBackgroundRounded(ctx DrawContext, bg Color, x, y, w, h float64, r [4]float64) {
 	ctx.Stream.SaveState()
-	setFillColor(ctx.Stream, bg)
+	setFillColorAlpha(ctx, bg)
 	ctx.Stream.RoundedRectPerCorner(x, y, w, h, r[0], r[1], r[2], r[3])
 	ctx.Stream.Fill()
 	ctx.Stream.RestoreState()
@@ -1655,6 +2049,7 @@ func drawBackgroundRounded(ctx DrawContext, bg Color, x, y, w, h float64, r [4]f
 // When borders differ, each side is drawn individually with corner arcs
 // at endpoints where the radius is non-zero.
 func drawCellBordersRounded(stream *content.Stream, borders CellBorders, x, y, w, h float64, r [4]float64) {
+	borders = borders.painted()
 	// Fast path: all borders identical → single rounded rect stroke.
 	if borders.Top.Width > 0 && borders.Top == borders.Right &&
 		borders.Top == borders.Bottom && borders.Top == borders.Left {
@@ -1764,7 +2159,7 @@ func drawCellBordersRounded(stream *content.Stream, borders CellBorders, x, y, w
 
 // drawStyledBorder draws a single border line with the appropriate style.
 func drawStyledBorder(stream *content.Stream, b Border, x1, y1, x2, y2 float64) {
-	if b.Width <= 0 || b.Style == BorderNone || b.Style == BorderHidden {
+	if b.Transparent || b.Width <= 0 || b.Style == BorderNone || b.Style == BorderHidden {
 		return
 	}
 
@@ -1792,10 +2187,10 @@ func drawStyledBorder(stream *content.Stream, b Border, x1, y1, x2, y2 float64) 
 		stream.Stroke()
 
 	case BorderDouble:
-		// Draw two lines separated by a gap equal to the line width.
-		// Total visual width = 3 * b.Width (line + gap + line).
-		offset := b.Width
-		stream.SetLineWidth(b.Width)
+		// Two lines and the gap between them, each a third of the
+		// border width, fill the border's width centered on the line.
+		offset := b.Width / 3
+		stream.SetLineWidth(b.Width / 3)
 		// Determine direction for offset (perpendicular to the line).
 		if x1 == x2 {
 			// Vertical line: offset horizontally.
@@ -1925,7 +2320,7 @@ func drawTableRowDirect(ctx DrawContext, tbl *Table, grid []gridRow, rowIndex in
 		} else if hasRadius {
 			drawCellBordersRounded(ctx.Stream, gc.cell.borders, cellX, cellBottomY, gc.spanWidth, cellH, r)
 		} else {
-			drawCellBorders(ctx.Stream, gc.cell.borders, cellX, cellBottomY, gc.spanWidth, cellH)
+			drawCellBordersInside(ctx.Stream, gc.cell.borders, cellX, cellBottomY, gc.spanWidth, cellH)
 		}
 
 		// Cell content.
@@ -1948,12 +2343,12 @@ func drawCellTextDirect(ctx DrawContext, cell *Cell, cellX, cellTopY, cellW, cel
 		return
 	}
 
-	innerW := cellW - cell.padLeft() - cell.padRight()
+	innerW := cellW - cell.insetLeft() - cell.insetRight()
 	if innerW <= 0 {
 		return
 	}
 
-	words := strings.Fields(cell.text)
+	words := strings.FieldsFunc(cell.text, isBreakingSpace)
 	if len(words) == 0 {
 		return
 	}
@@ -1996,7 +2391,7 @@ func drawCellTextDirect(ctx DrawContext, cell *Cell, cellX, cellTopY, cellW, cel
 
 	// Vertical alignment.
 	totalTextH := float64(len(textLines)) * lineHeight
-	innerH := cellH - cell.padTop() - cell.padBottom()
+	innerH := cellH - cell.insetTop() - cell.insetBottom()
 	vOffset := 0.0
 	switch cell.valign {
 	case VAlignMiddle:
@@ -2009,16 +2404,16 @@ func drawCellTextDirect(ctx DrawContext, cell *Cell, cellX, cellTopY, cellW, cel
 	}
 
 	for i, tl := range textLines {
-		baselineY := cellTopY - cell.padTop() - vOffset - float64(i+1)*lineHeight + (lineHeight-cell.fontSize)/2
+		baselineY := cellTopY - cell.insetTop() - vOffset - float64(i+1)*lineHeight + (lineHeight-cell.fontSize)/2
 
 		var textX float64
 		switch cell.align {
 		case AlignCenter:
-			textX = cellX + cell.padLeft() + (innerW-tl.width)/2
+			textX = cellX + cell.insetLeft() + (innerW-tl.width)/2
 		case AlignRight:
-			textX = cellX + cell.padLeft() + innerW - tl.width
+			textX = cellX + cell.insetLeft() + innerW - tl.width
 		default:
-			textX = cellX + cell.padLeft()
+			textX = cellX + cell.insetLeft()
 		}
 
 		drawTextLine(ctx, tl.words, textX, baselineY, innerW, cell.align, i == len(textLines)-1)
@@ -2028,12 +2423,12 @@ func drawCellTextDirect(ctx DrawContext, cell *Cell, cellX, cellTopY, cellW, cel
 // drawCellElementDirect renders a rich cell (Element content) using the plan system.
 func drawCellElementDirect(ctx DrawContext, gc gridCell, cellX, topY, rowHeight float64) {
 	cell := gc.cell
-	innerW := gc.spanWidth - cell.padLeft() - cell.padRight()
+	innerW := gc.spanWidth - cell.insetLeft() - cell.insetRight()
 
 	plan := cell.content.PlanLayout(LayoutArea{Width: innerW, Height: 1e9})
 
 	totalH := plan.Consumed
-	innerH := rowHeight - cell.padTop() - cell.padBottom()
+	innerH := rowHeight - cell.insetTop() - cell.insetBottom()
 	vOffset := 0.0
 	switch cell.valign {
 	case VAlignMiddle:
@@ -2045,19 +2440,11 @@ func drawCellElementDirect(ctx DrawContext, gc gridCell, cellX, topY, rowHeight 
 		vOffset = 0
 	}
 
-	contentX := cellX + cell.padLeft()
-	curY := topY - cell.padTop() - vOffset
+	contentX := cellX + cell.insetLeft()
+	curY := topY - cell.insetTop() - vOffset
 
 	for _, block := range plan.Blocks {
-		bx := contentX + block.X
-		by := curY - block.Y
-		if block.Draw != nil {
-			block.Draw(ctx, bx, by)
-		}
-		recordBlockLinks(ctx, block, bx, by)
-		for _, child := range block.Children {
-			drawBlockRecursive(child, bx, by, ctx)
-		}
+		drawBlockRecursive(block, contentX, curY, ctx)
 	}
 }
 
@@ -2074,6 +2461,9 @@ func recordBlockLinks(ctx DrawContext, block PlacedBlock, bx, by float64) {
 	}
 	if block.AnchorName != "" {
 		ctx.Page.Anchors = append(ctx.Page.Anchors, AnchorInfo{Name: block.AnchorName, Y: by})
+	}
+	for _, name := range block.AnchorNames {
+		ctx.Page.Anchors = append(ctx.Page.Anchors, AnchorInfo{Name: name, Y: by})
 	}
 	for _, link := range block.Links {
 		// Use the precise per-line span when the paragraph computed one,

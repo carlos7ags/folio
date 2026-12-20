@@ -176,15 +176,14 @@ func (c *converter) populateList(n *html.Node, list *layout.List, style computed
 			// The layout list makes an item nowrap when all its text runs are.
 			runStyle := style
 			runStyle.WhiteSpace = liStyle.WhiteSpace
+			runStyle.Visibility = liStyle.Visibility
 			runs := c.collectListItemRuns(child, runStyle)
 			if nestedList != nil {
 				if len(runs) == 0 {
 					runs = []layout.TextRun{{Text: " ", Font: font.Helvetica, FontSize: style.FontSize}}
 				}
 				sub := list.AddItemRunsWithSubList(runs)
-				if hasMarker {
-					list.SetLastItemMarker(markerText)
-				}
+				setItemMarker(list, markerText, hasMarker, liStyle)
 				if nestedList.DataAtom == atom.Ol {
 					sub.SetStyle(layout.ListOrdered)
 				}
@@ -214,18 +213,14 @@ func (c *converter) populateList(n *html.Node, list *layout.List, style computed
 				}
 			} else if len(runs) > 0 {
 				list.AddItemRuns(runs)
-				if hasMarker {
-					list.SetLastItemMarker(markerText)
-				}
+				setItemMarker(list, markerText, hasMarker, liStyle)
 			}
 		} else {
 			// Element path: convert the <li>'s children via the normal
 			// block-flow path so block elements, <br>, and nested lists lay
 			// out correctly. Apply the <li>'s own box styles when present.
 			c.addElementListItem(child, list, liStyle, hasBox)
-			if hasMarker {
-				list.SetLastItemMarker(markerText)
-			}
+			setItemMarker(list, markerText, hasMarker, liStyle)
 		}
 
 		// Pop the li's own counter-reset after its subtree is processed so
@@ -233,6 +228,18 @@ func (c *converter) populateList(n *html.Node, list *layout.List, style computed
 		for _, cr := range liStyle.CounterReset {
 			c.popCounter(cr.Name)
 		}
+	}
+}
+
+// setItemMarker applies to the item just appended to list its
+// li::marker { content } string, when it has one, and hides its marker when
+// the item is visibility: hidden.
+func setItemMarker(list *layout.List, markerText string, hasMarker bool, liStyle computedStyle) {
+	if hasMarker {
+		list.SetLastItemMarker(markerText)
+	}
+	if liStyle.isHidden() {
+		list.SetLastItemMarkerHidden()
 	}
 }
 

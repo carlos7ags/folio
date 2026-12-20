@@ -44,6 +44,7 @@ func TestFloatRightColumnPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertBalancedPages(t, r)
 	page, err := r.Page(0)
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +138,7 @@ func TestFloatLeftRightContentBelow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertBalancedPages(t, r)
 	page, err := r.Page(0)
 	if err != nil {
 		t.Fatal(err)
@@ -509,6 +511,7 @@ func renderHTMLSpans(t *testing.T, htmlStr string) []reader.TextSpan {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertBalancedPages(t, r)
 	page, err := r.Page(0)
 	if err != nil {
 		t.Fatal(err)

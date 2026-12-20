@@ -1238,3 +1238,71 @@ func newTestDict() *core.PdfDictionary {
 	d.Set("Type", core.NewPdfName("Test"))
 	return d
 }
+
+// TestSignPDF_IndirectFieldsArrayKept is the reproduction of issue #537:
+// signing a PDF whose AcroForm /Fields is an indirect object keeps the
+// fields that were already there.
+func TestSignPDF_IndirectFieldsArrayKept(t *testing.T) {
+	pdf := minimalPDF(t)
+	r, err := reader.Parse(pdf)
+	if err != nil {
+		t.Fatalf("reader.Parse: %v", err)
+	}
+	prevXref, err := findStartXref(pdf)
+	if err != nil {
+		t.Fatalf("findStartXref: %v", err)
+	}
+	catalogNum, err := getCatalogObjNum(r.Trailer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fieldNum := r.MaxObjectNumber() + 1
+	fieldsNum, formNum := fieldNum+1, fieldNum+2
+
+	field := core.NewPdfDictionary()
+	field.Set("FT", core.NewPdfName("Tx"))
+	field.Set("T", core.NewPdfLiteralString("OldField"))
+	form := core.NewPdfDictionary()
+	form.Set("Fields", core.NewPdfIndirectReference(fieldsNum, 0))
+	catalog := core.NewPdfDictionary()
+	for key, value := range r.Catalog().All() {
+		catalog.Set(key, value)
+	}
+	catalog.Set("AcroForm", core.NewPdfIndirectReference(formNum, 0))
+
+	iw := newIncrementalWriter(pdf, prevXref, r.Trailer())
+	iw.addObject(fieldNum, field)
+	iw.addObject(fieldsNum, core.NewPdfArray(core.NewPdfIndirectReference(fieldNum, 0)))
+	iw.addObject(formNum, form)
+	iw.addObject(catalogNum, catalog)
+	withForm, err := iw.write()
+	if err != nil {
+		t.Fatalf("incrementalWriter.write: %v", err)
+	}
+
+	sr, err := reader.Parse(signTestPDF(t, withForm))
+	if err != nil {
+		t.Fatalf("reader.Parse(signed): %v", err)
+	}
+	formObj, err := sr.ResolveObject(sr.Catalog().Get("AcroForm"))
+	if err != nil {
+		t.Fatalf("resolve /AcroForm: %v", err)
+	}
+	fieldsObj, err := sr.ResolveObject(formObj.(*core.PdfDictionary).Get("Fields"))
+	if err != nil {
+		t.Fatalf("resolve /Fields: %v", err)
+	}
+	fields, ok := fieldsObj.(*core.PdfArray)
+	if !ok {
+		t.Fatalf("/Fields = %T, want an array", fieldsObj)
+	}
+	kept := false
+	for _, f := range fields.All() {
+		if ref, ok := f.(*core.PdfIndirectReference); ok && ref.Num() == fieldNum {
+			kept = true
+		}
+	}
+	if fields.Len() != 2 || !kept {
+		t.Errorf("signed /Fields has %d entries, old field kept = %v; want the signature and the old field", fields.Len(), kept)
+	}
+}

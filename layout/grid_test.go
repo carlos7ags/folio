@@ -209,7 +209,7 @@ func TestGridJustifyContentCenter(t *testing.T) {
 	// Render through full pipeline to exercise justify-content.
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(g)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}
@@ -244,7 +244,7 @@ func TestGridPageOverflow(t *testing.T) {
 
 	r := NewRenderer(612, 200, Margins{Top: 20, Bottom: 20, Left: 20, Right: 20})
 	r.Add(g)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) < 2 {
 		t.Fatalf("expected ≥2 pages for overflowing grid, got %d", len(pages))
 	}
@@ -339,7 +339,7 @@ func TestGridJustifyContentSpaceBetween(t *testing.T) {
 
 	r := NewRenderer(612, 792, Margins{Top: 72, Right: 72, Bottom: 72, Left: 72})
 	r.Add(g)
-	pages := r.Render()
+	pages := renderBalanced(t, r)
 	if len(pages) == 0 {
 		t.Fatal("expected at least 1 page")
 	}

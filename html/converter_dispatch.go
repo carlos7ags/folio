@@ -65,12 +65,19 @@ func (c *converter) walkChildren(n *html.Node, parentStyle computedStyle) []layo
 		if len(runs) == 0 {
 			return
 		}
+		first := len(elems)
 		for _, group := range splitRunsAtBr(runs) {
 			if len(group) == 0 {
 				continue
 			}
 			p := c.buildParagraphFromRuns(group, parentStyle)
 			appendBlock(p)
+		}
+		// Ids of inline elements in this run of inline content name the
+		// anonymous block it became. Wrapped after appendBlock, which
+		// reads the paragraph's own spacing to collapse margins.
+		if first < len(elems) {
+			elems[first] = c.claimInlineTargets(elems[first])
 		}
 	}
 
@@ -83,7 +90,15 @@ func (c *converter) walkChildren(n *html.Node, parentStyle computedStyle) []layo
 			continue
 		}
 		flushInline()
-		for _, e := range c.convertNode(child, parentStyle) {
+		c.breakBeforeAvoid = false
+		converted := c.convertNode(child, parentStyle)
+		if c.breakBeforeAvoid {
+			// break-before: avoid on the child is break-after: avoid on
+			// the box before it.
+			elems = keepLastWithNext(elems)
+			c.breakBeforeAvoid = false
+		}
+		for _, e := range converted {
 			appendBlock(e)
 		}
 	}
@@ -143,6 +158,19 @@ func (c *converter) isInlineFlowChild(child *html.Node, parentStyle computedStyl
 		return false
 	}
 	return false
+}
+
+// claimInlineTargets wraps e so that it is the named destination of every
+// inline element id recorded since the last claim (see collectRunsFromNode).
+// An inline box has no block of its own to carry a destination, so its id
+// resolves to the top of the block that holds it; an empty anchor that
+// produced no block resolves to the next block in the flow.
+func (c *converter) claimInlineTargets(e layout.Element) layout.Element {
+	for _, id := range c.inlineTargets {
+		e = layout.NewAnchor(e, id)
+	}
+	c.inlineTargets = c.inlineTargets[:0]
+	return e
 }
 
 // collapseMargins implements adjacent-sibling margin collapsing for
@@ -225,18 +253,10 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	}
 
 	if style.Display == "none" {
+		if style.StringSetName != "" {
+			return c.stringSetMarker(n, style)
+		}
 		return nil
-	}
-
-	// Handle visibility: hidden — render as invisible (preserves space).
-	if style.Visibility == "hidden" || style.Visibility == "collapse" {
-		style.Opacity = 0.001 // nearly transparent — preserves layout space
-		style.Color = layout.ColorWhite
-		style.BackgroundColor = nil
-		style.BorderTopWidth = 0
-		style.BorderRightWidth = 0
-		style.BorderBottomWidth = 0
-		style.BorderLeftWidth = 0
 	}
 
 	// Apply CSS counter-reset: push new counter values onto the stack.
@@ -302,6 +322,9 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	}
 
 	elems := c.convertElementInner(n, style)
+	if style.isHidden() {
+		elems = hideReplaced(n, elems)
+	}
 
 	// Register the element's id as a named-destination target so
 	// <a href="#id"> links resolve to it. Wrapping the produced element
@@ -310,6 +333,11 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	// destination automatically (no caller AddNamedDest needed).
 	if id := getAttr(n, "id"); id != "" && len(elems) > 0 {
 		elems[0] = layout.NewAnchor(elems[0], id)
+	}
+	// Ids of inline elements inside this element (<span id>, an empty
+	// <a id>) that no anonymous block has claimed resolve to it.
+	if len(elems) > 0 {
+		elems[0] = c.claimInlineTargets(elems[0])
 	}
 
 	// Apply CSS bookmark-level on non-heading elements. Headings carry
@@ -498,8 +526,11 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	}
 
 	// Page break after.
-	if style.PageBreakAfter == "always" {
+	switch style.PageBreakAfter {
+	case "always":
 		elems = append(elems, layout.NewAreaBreak())
+	case "avoid":
+		elems = keepLastWithNext(elems)
 	}
 
 	// Pop any counters that were reset by this element (restore nesting).
@@ -510,6 +541,7 @@ func (c *converter) convertElement(n *html.Node, parentStyle computedStyle) []la
 	if len(before) > 0 {
 		elems = append(before, elems...)
 	}
+	c.breakBeforeAvoid = style.PageBreakBefore == "avoid" && len(elems) > 0
 	return elems
 }
 
@@ -658,4 +690,26 @@ func (c *converter) convertElementInner(n *html.Node, style computedStyle) []lay
 		// Unknown element — treat as block container.
 		return c.convertBlock(n, style)
 	}
+}
+
+// keepLastWithNext marks the last box of elems to stay on the same page as
+// the element after it (break-after: avoid). A box that cannot carry the
+// mark itself is wrapped in a Div that does.
+func keepLastWithNext(elems []layout.Element) []layout.Element {
+	if len(elems) == 0 {
+		return elems
+	}
+	switch e := elems[len(elems)-1].(type) {
+	case *layout.Paragraph:
+		e.SetKeepWithNext(true)
+	case *layout.Div:
+		e.SetKeepWithNext(true)
+	case *layout.Heading, *layout.AreaBreak, *layout.Float:
+	default:
+		div := layout.NewDiv()
+		div.Add(e)
+		div.SetKeepWithNext(true)
+		elems[len(elems)-1] = div
+	}
+	return elems
 }

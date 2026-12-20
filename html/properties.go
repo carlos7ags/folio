@@ -5,6 +5,7 @@ package html
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,9 +17,13 @@ import (
 // parseColor parses a CSS color value into a layout.Color.
 // Supports: named colors, #RGB, #RRGGBB, #RGBA, #RRGGBBAA,
 // rgb(r,g,b), rgba(r,g,b,a), hsl(h,s%,l%), hsla(h,s%,l%,a).
-// Alpha is discarded — use parseColorAlpha when alpha is needed.
+// A translucent alpha (strictly between 0 and 1) is kept on the colour's
+// Alpha field; use parseColorAlpha to read the alpha itself.
 func parseColor(value string) (layout.Color, bool) {
-	c, _, ok := parseColorAlpha(value)
+	c, alpha, ok := parseColorAlpha(value)
+	if ok && alpha > 0 && alpha < 1 {
+		c.Alpha = alpha
+	}
 	return c, ok
 }
 
@@ -39,6 +44,23 @@ func parseColorAlpha(value string) (layout.Color, float64, bool) {
 		return layout.CMYK(cmyk[0], cmyk[1], cmyk[2], cmyk[3]), 1, true
 	}
 	return layout.RGB(c.R, c.G, c.B), c.A, true
+}
+
+// isTransparentColor reports whether value is a colour that paints
+// nothing: the transparent keyword, or any colour whose alpha is zero.
+func isTransparentColor(value string) bool {
+	if strings.EqualFold(strings.TrimSpace(value), "transparent") {
+		return true
+	}
+	_, alpha, ok := parseColorAlpha(value)
+	return ok && alpha == 0
+}
+
+// hasTransparentColor reports whether one of the space-separated fields
+// of a shorthand such as border or outline is a colour that paints
+// nothing.
+func hasTransparentColor(value string) bool {
+	return slices.ContainsFunc(splitTopLevelFields(value), isTransparentColor)
 }
 
 // parseAspectRatio parses a CSS aspect-ratio value.

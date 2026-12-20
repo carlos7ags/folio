@@ -80,7 +80,7 @@ func TestTableRowDoesNotOverflowBottomMargin(t *testing.T) {
 			}
 			r.Add(tbl)
 
-			pages := r.Render()
+			pages := renderBalanced(t, r)
 			if len(pages) < 2 {
 				t.Fatalf("expected the table to span multiple pages, got %d", len(pages))
 			}
@@ -119,15 +119,16 @@ func TestTableHeaderNotStrandedWithoutFirstRow(t *testing.T) {
 		t.Fatal("table failed to lay out at unlimited height")
 	}
 
-	// A height that fits the header (~13pt) but not header+first row (~26pt):
+	// A height that fits the header (21pt) but not header+first row (42pt):
 	// the table must defer entirely, placing nothing, not strand the header.
-	plan := build().PlanLayout(LayoutArea{Width: 300, Height: 18})
+	plan := build().PlanLayout(LayoutArea{Width: 300, Height: 30})
 	if plan.Status != LayoutNothing {
 		t.Fatalf("expected LayoutNothing (defer header+row together), got status %d with %d blocks", plan.Status, len(plan.Blocks))
 	}
 
-	// A height that fits header+first row must place them (not defer).
-	fits := build().PlanLayout(LayoutArea{Width: 300, Height: 40})
+	// A height that fits header+first row (2 x 21pt) must place them (not
+	// defer).
+	fits := build().PlanLayout(LayoutArea{Width: 300, Height: 44})
 	if fits.Status == LayoutNothing {
 		t.Error("header + first row fit in the height but the table deferred anyway")
 	}

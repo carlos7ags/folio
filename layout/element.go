@@ -54,6 +54,10 @@ type Color struct {
 	R, G, B    float64    // RGB components (0-1), used when Space == ColorSpaceRGB
 	C, M, Y, K float64    // CMYK components (0-1), used when Space == ColorSpaceCMYK
 	Space      ColorSpace // color space (default: RGB)
+	// Alpha is the opacity of a translucent colour, strictly between 0
+	// and 1. Zero (the default) and 1 both mean opaque. Text and
+	// background fills honour it; strokes are drawn opaque.
+	Alpha float64
 }
 
 // Common color constants.
@@ -163,6 +167,11 @@ type TextRun struct {
 	// fields are ignored and the element is measured and rendered as an
 	// inline-block word during paragraph layout.
 	InlineElement Element
+
+	// Hidden marks text that takes its space in layout and draws nothing:
+	// no text-showing operator, decoration, highlight or shadow (CSS
+	// visibility: hidden). An InlineElement is not affected.
+	Hidden bool
 
 	// IsLineBreak marks this run as a forced line break (from <br>).
 	// When set, Text, Font, and other text fields are ignored. The run
@@ -366,6 +375,10 @@ type Word struct {
 	// BackgroundColor, if non-nil, draws a filled highlight rectangle
 	// behind this word before rendering the text.
 	BackgroundColor *Color
+
+	// Hidden words take their width in the line and draw nothing (see
+	// TextRun.Hidden).
+	Hidden bool
 
 	// InlineBlock fields: when set, this Word represents an inline-block
 	// element (e.g., a Div) that flows within a paragraph like a "big word".

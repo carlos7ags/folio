@@ -91,6 +91,10 @@ func (fi *FlexItem) SetBasisUnit(u UnitValue) *FlexItem { fi.basisUnit = &u; ret
 // SetAlignSelf overrides the container's align-items for this item.
 func (fi *FlexItem) SetAlignSelf(a AlignItems) *FlexItem { fi.alignSelf = &a; return fi }
 
+// hMargins returns the item's left plus right margin: the part of its
+// outer width that flexing neither grows nor shrinks.
+func (fi *FlexItem) hMargins() float64 { return fi.marginLeft + fi.marginRight }
+
 // SetMargins sets the margins on a flex item. Negative values extend beyond the parent.
 func (fi *FlexItem) SetMargins(top, right, bottom, left float64) *FlexItem {
 	fi.marginTop = top
@@ -253,7 +257,7 @@ func (f *Flex) MinWidth() float64 {
 		maxW := 0.0
 		for _, item := range f.items {
 			if m, ok := item.element.(Measurable); ok {
-				if w := m.MinWidth(); w > maxW {
+				if w := m.MinWidth() + item.hMargins(); w > maxW {
 					maxW = w
 				}
 			}
@@ -264,7 +268,7 @@ func (f *Flex) MinWidth() float64 {
 	sum := 0.0
 	for _, item := range f.items {
 		if m, ok := item.element.(Measurable); ok {
-			sum += m.MinWidth()
+			sum += m.MinWidth() + item.hMargins()
 		}
 	}
 	n := len(f.items)
@@ -292,7 +296,7 @@ func (f *Flex) MaxWidth() float64 {
 	sum := 0.0
 	for _, item := range f.items {
 		if m, ok := item.element.(Measurable); ok {
-			sum += m.MaxWidth()
+			sum += m.MaxWidth() + item.hMargins()
 		}
 	}
 	n := len(f.items)
@@ -494,8 +498,13 @@ func (f *Flex) planRow(area LayoutArea) LayoutPlan {
 			break
 		}
 
-		// Position items with justify-content and align-items.
-		xOffsets := f.computeJustifyOffsets(resolvedWidths, innerWidth)
+		// Position items with justify-content and align-items. Items are
+		// placed by their outer (margin-box) widths.
+		outerWidths := make([]float64, len(line.items))
+		for j, item := range line.items {
+			outerWidths[j] = resolvedWidths[j] + item.hMargins()
+		}
+		xOffsets := f.computeJustifyOffsets(outerWidths, innerWidth)
 
 		// margin-left: auto — absorb remaining space before this item,
 		// pushing it (and all subsequent items) to the right.
@@ -505,7 +514,7 @@ func (f *Flex) planRow(area LayoutArea) LayoutPlan {
 				usedBefore := xOffsets[j]
 				usedAfter := 0.0
 				for k := j; k < len(line.items); k++ {
-					usedAfter += resolvedWidths[k]
+					usedAfter += outerWidths[k]
 					if k > j {
 						usedAfter += f.columnGap
 					}
@@ -528,7 +537,7 @@ func (f *Flex) planRow(area LayoutArea) LayoutPlan {
 			yOffset := f.computeAlignOffset(item, lineCrossSize, itemPlans[j].Consumed)
 			for _, block := range itemPlans[j].Blocks {
 				b := block
-				b.X += f.padding.Left + xOffsets[j]
+				b.X += f.padding.Left + xOffsets[j] + item.marginLeft
 				b.Y += curY + yOffset
 				allChildren = append(allChildren, b)
 			}
@@ -618,7 +627,7 @@ func (f *Flex) partitionRowLines(basisWidths []float64, innerWidth float64) []fl
 	curWidth := 0.0
 
 	for i, item := range f.items {
-		itemW := basisWidths[i]
+		itemW := basisWidths[i] + item.hMargins()
 		gapW := 0.0
 		if len(curItems) > 0 {
 			gapW = f.columnGap
@@ -661,8 +670,12 @@ func (f *Flex) resolveGrowShrink(line flexLine, innerWidth float64) []float64 {
 	for _, b := range basis {
 		totalBasis += b
 	}
+	margins := 0.0
+	for _, item := range line.items {
+		margins += item.hMargins()
+	}
 
-	freeSpace := innerWidth - totalGap - totalBasis
+	freeSpace := innerWidth - totalGap - margins - totalBasis
 	resolved := make([]float64, n)
 	copy(resolved, basis)
 
@@ -678,22 +691,62 @@ func (f *Flex) resolveGrowShrink(line flexLine, innerWidth float64) []float64 {
 			}
 		}
 	} else if freeSpace < 0 {
-		// Shrink.
-		totalShrinkScaled := 0.0
-		for i, item := range line.items {
-			totalShrinkScaled += item.shrink * basis[i]
-		}
-		if totalShrinkScaled > 0 {
-			for i, item := range line.items {
-				ratio := (item.shrink * basis[i]) / totalShrinkScaled
-				resolved[i] += freeSpace * ratio // freeSpace is negative
-				if resolved[i] < 0 {
-					resolved[i] = 0
-				}
-			}
-		}
+		shrinkItems(line.items, basis, resolved, innerWidth-totalGap-margins)
 	}
 	return resolved
+}
+
+// shrinkItems shrinks the items of a line whose bases overflow avail, in
+// proportion to flex-shrink times basis (CSS Flexbox §9.7). An item is
+// never shrunk below its automatic minimum size, its min-content width
+// (CSS Flexbox §4.5), capped by its basis: an item that would go below
+// it is frozen there and the rest of the overflow is shared among the
+// other items. The line overflows when the minimums do not fit.
+func shrinkItems(items []*FlexItem, basis, resolved []float64, avail float64) {
+	n := len(items)
+	minW := make([]float64, n)
+	for i, item := range items {
+		if m, ok := item.element.(Measurable); ok {
+			minW[i] = min(m.MinWidth(), basis[i])
+		}
+	}
+	frozen := make([]bool, n)
+	for {
+		remaining := avail
+		totalShrinkScaled := 0.0
+		for i, item := range items {
+			if frozen[i] {
+				remaining -= resolved[i]
+				continue
+			}
+			remaining -= basis[i]
+			totalShrinkScaled += item.shrink * basis[i]
+		}
+		if remaining >= 0 || totalShrinkScaled <= 0 {
+			for i := range items {
+				if !frozen[i] {
+					resolved[i] = basis[i]
+				}
+			}
+			return
+		}
+		clamped := false
+		for i, item := range items {
+			if frozen[i] {
+				continue
+			}
+			ratio := (item.shrink * basis[i]) / totalShrinkScaled
+			resolved[i] = max(basis[i]+remaining*ratio, 0) // remaining is negative
+			if resolved[i] < minW[i] {
+				resolved[i] = minW[i]
+				frozen[i] = true
+				clamped = true
+			}
+		}
+		if !clamped {
+			return
+		}
+	}
 }
 
 // computeJustifyOffsets computes the X offset for each item based on justify-content.
@@ -1256,7 +1309,7 @@ func (f *Flex) makeContainerBlock(children []PlacedBlock, totalH, outerWidth flo
 			bottomY := absTopY - capturedH
 			if capturedFlex.background != nil {
 				ctx.Stream.SaveState()
-				setFillColor(ctx.Stream, *capturedFlex.background)
+				setFillColorAlpha(ctx, *capturedFlex.background)
 				ctx.Stream.Rectangle(absX, bottomY, capturedW, capturedH)
 				ctx.Stream.Fill()
 				ctx.Stream.RestoreState()

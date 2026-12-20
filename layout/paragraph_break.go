@@ -5,6 +5,7 @@ package layout
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/carlos7ags/folio/font"
@@ -267,6 +268,7 @@ func breakLongWords(words []Word, maxWidth float64) []Word {
 				LetterSpacing: w.LetterSpacing,
 				WordSpacing:   w.WordSpacing,
 				GIDs:          chunkGIDs,
+				Hidden:        w.Hidden,
 			}
 			if shaped {
 				// Per-chunk pre-shape slice. Without this the
@@ -463,6 +465,7 @@ func breakAllWords(words []Word, maxWidth float64) []Word {
 				Decoration:    w.Decoration,
 				LetterSpacing: w.LetterSpacing,
 				WordSpacing:   w.WordSpacing,
+				Hidden:        w.Hidden,
 				SpaceAfter:    0, // no space between characters of same word
 			}
 			if j == len(runes)-1 {
@@ -489,9 +492,49 @@ func splitWords(text string) []string {
 		if i > 0 {
 			result = append(result, lineBreakMarker)
 		}
-		result = append(result, strings.Fields(line)...)
+		result = append(result, strings.FieldsFunc(line, isBreakingSpace)...)
 	}
 	return result
+}
+
+// isBreakingSpace reports whether r separates words. The no-break spaces
+// (U+00A0, U+2007, U+202F) glue the characters around them into one word
+// and keep their width, as in a browser.
+func isBreakingSpace(r rune) bool {
+	switch r {
+	case '\u00A0', '\u2007', '\u202F':
+		return false
+	}
+	return unicode.IsSpace(r)
+}
+
+// zeroWidthSpace is U+200B, a line break opportunity that takes no space.
+const zeroWidthSpace = "\u200B"
+
+// splitAtZeroWidthSpace splits each word at U+200B into pieces that may
+// break apart without a space between them, dropping the U+200B itself.
+// glued[i] is true when pieces[i] is followed by such a break rather than
+// by the whitespace that ended the word.
+func splitAtZeroWidthSpace(words []string) (pieces []string, glued []bool) {
+	glued = make([]bool, 0, len(words))
+	for _, w := range words {
+		if w == lineBreakMarker || !strings.Contains(w, zeroWidthSpace) {
+			pieces = append(pieces, w)
+			glued = append(glued, false)
+			continue
+		}
+		first := len(pieces)
+		for _, p := range strings.Split(w, zeroWidthSpace) {
+			if p != "" {
+				pieces = append(pieces, p)
+				glued = append(glued, true)
+			}
+		}
+		if len(pieces) > first {
+			glued[len(glued)-1] = false
+		}
+	}
+	return pieces, glued
 }
 
 // splitLeadingPunct splits a string into a leading punctuation prefix
