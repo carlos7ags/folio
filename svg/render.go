@@ -49,6 +49,9 @@ type RenderOptions struct {
 	// Defs holds reusable elements indexed by id (from <defs> blocks).
 	// This is set internally during rendering and should not be set by callers.
 	defs map[string]*Node
+
+	// Nested SVG percentages are relative to the current viewport in user units.
+	viewportWidth, viewportHeight float64
 }
 
 // Draw renders the SVG into a PDF content stream at position (x, y) bottom-left
@@ -119,6 +122,7 @@ func (s *SVG) DrawWithOptions(stream *content.Stream, x, y, w, h float64, opts R
 
 	// Pass defs into opts for <use> resolution.
 	opts.defs = s.defs
+	opts.viewportWidth, opts.viewportHeight = vbW, vbH
 
 	// Walk the tree with the default parent style.
 	parentStyle := defaultStyle()
@@ -196,7 +200,9 @@ func renderNode(stream *content.Stream, node *Node, parentStyle Style, opts Rend
 	}
 
 	switch node.Tag {
-	case "g", "svg":
+	case "svg":
+		renderNestedSVG(stream, node, style, opts)
+	case "g":
 		// Group: just recurse into children.
 		for _, child := range node.Children {
 			renderNode(stream, child, style, opts)
@@ -235,6 +241,52 @@ func renderNode(stream *content.Stream, node *Node, parentStyle Style, opts Rend
 	if needsState {
 		stream.RestoreState()
 	}
+}
+
+func renderNestedSVG(stream *content.Stream, node *Node, style Style, opts RenderOptions) {
+	x := viewportLength(node.Attrs["x"], opts.viewportWidth, 0)
+	y := viewportLength(node.Attrs["y"], opts.viewportHeight, 0)
+	w := viewportLength(node.Attrs["width"], opts.viewportWidth, opts.viewportWidth)
+	h := viewportLength(node.Attrs["height"], opts.viewportHeight, opts.viewportHeight)
+	if w <= 0 || h <= 0 {
+		return
+	}
+
+	opts.viewportWidth, opts.viewportHeight = w, h
+	sx, sy, tx, ty := 1.0, 1.0, x, y
+	if raw, ok := node.Attrs["viewBox"]; ok {
+		vb := parseViewBox(raw)
+		if !vb.Valid {
+			return
+		}
+		opts.viewportWidth, opts.viewportHeight = vb.Width, vb.Height
+		par := parsePreserveAspectRatio(node.Attrs["preserveAspectRatio"])
+		sx, sy, tx, ty = computeViewportTransform(par, w, h, vb.Width, vb.Height)
+		// The root already flipped Y. Convert the bottom margin to a top margin.
+		tx = x + tx - vb.MinX*sx
+		ty = y + (h - vb.Height*sy - ty) - vb.MinY*sy
+	}
+
+	stream.SaveState()
+	stream.Rectangle(x, y, w, h)
+	stream.ClipNonZero()
+	stream.EndPath()
+	stream.ConcatMatrix(sx, 0, 0, sy, tx, ty)
+	for _, child := range node.Children {
+		renderNode(stream, child, style, opts)
+	}
+	stream.RestoreState()
+}
+
+func viewportLength(raw string, parent, def float64) float64 {
+	v, unit, ok := cssunit.Parse(raw)
+	if !ok {
+		return def
+	}
+	if unit == "%" {
+		return parent * (v / 100)
+	}
+	return v
 }
 
 // ---------------------------------------------------------------------------
