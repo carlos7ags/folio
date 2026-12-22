@@ -971,13 +971,14 @@ func TestTableCellSpacingIgnoredWithCollapse(t *testing.T) {
 	r.AddCell("A", font.Helvetica, 10)
 	r.AddCell("B", font.Helvetica, 10)
 
-	// Column widths should not be reduced by spacing.
+	// Column widths should not be reduced by spacing, only by the outer
+	// halves of the default 0.5pt borders.
 	widths := tbl.resolveColWidths(400)
 	if len(widths) != 2 {
 		t.Fatalf("expected 2 widths, got %d", len(widths))
 	}
-	if math.Abs(widths[0]-200) > 0.01 {
-		t.Errorf("expected column width 200 (collapse ignores spacing), got %.2f", widths[0])
+	if math.Abs(widths[0]-199.75) > 0.01 {
+		t.Errorf("expected column width 199.75 (collapse ignores spacing), got %.2f", widths[0])
 	}
 
 	// Total height via Layout should not include any spacing gaps.
@@ -986,7 +987,7 @@ func TestTableCellSpacingIgnoredWithCollapse(t *testing.T) {
 	for _, l := range lines {
 		totalH += l.Height
 	}
-	rowH := 10.0*1.2 + 2*4.0
+	rowH := 10.0*1.2 + 2*4.0 + 2*0.5
 	if math.Abs(totalH-rowH) > 0.1 {
 		t.Errorf("expected height ~%.1f (no spacing), got %.1f", rowH, totalH)
 	}
@@ -1545,7 +1546,7 @@ func TestResolveBordersColspanSegments(t *testing.T) {
 
 	colWidths := tbl.resolveColWidths(400)
 	grid := tbl.buildGrid(colWidths)
-	resolveBorders(grid, len(colWidths))
+	resolveBorders(grid, len(colWidths), DirectionLTR)
 
 	// The winner of each segment is written to the FAR (below) cell's
 	// segTop — the near (spanning) cell's own segBottom is zeroed, per the
@@ -1587,7 +1588,7 @@ func TestResolveBordersRowspanSegments(t *testing.T) {
 
 	colWidths := tbl.resolveColWidths(400)
 	grid := tbl.buildGrid(colWidths)
-	resolveBorders(grid, len(colWidths))
+	resolveBorders(grid, len(colWidths), DirectionLTR)
 
 	// The winner of each segment is written to the FAR (right) cell's
 	// segLeft — the near (spanning) cell's own segRight is zeroed.
@@ -1630,7 +1631,7 @@ func TestResolveBordersHiddenSegment(t *testing.T) {
 
 	colWidths := tbl.resolveColWidths(400)
 	grid := tbl.buildGrid(colWidths)
-	resolveBorders(grid, len(colWidths))
+	resolveBorders(grid, len(colWidths), DirectionLTR)
 
 	if got := grid[1].cells[0].segTop[0]; got != (Border{}) {
 		t.Errorf("segment 0 should be suppressed by BorderHidden, got %+v", got)
@@ -1671,7 +1672,7 @@ func TestTableColspanMixedBordersDraw(t *testing.T) {
 
 	colWidths := tbl.resolveColWidths(400)
 	grid := tbl.buildGrid(colWidths)
-	resolveBorders(grid, len(colWidths))
+	resolveBorders(grid, len(colWidths), DirectionLTR)
 	want := []float64{1, 2, 1}
 	for i, w := range want {
 		got := grid[1].cells[i].segTop[0]

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **CMS signed attributes are in DER order**, as RFC 5652 requires.
 - **`object-fit: cover` crops the image to its box** instead of drawing past it and pushing down what follows, and `object-position` selects the part that shows ([#199](https://github.com/carlos7ags/folio/issues/199)).
 - **A nested `<svg>` has its own viewport**: `x`, `y`, `width`, `height`, `viewBox` and `preserveAspectRatio` apply, and content outside it is clipped unless `overflow` is `visible` ([#209](https://github.com/carlos7ags/folio/issues/209)).
+- **Table borders take space under `border-collapse: collapse`** as well: half of a border's width goes to the cell on each side, the outer borders are part of the table's width and height, and borders no longer paint over text. Rows with borders are taller than before, and automatic columns wider. Right-to-left tables draw them on the correct side ([#523](https://github.com/carlos7ags/folio/issues/523)).
 
 ## [0.11.1] - 2026-12-17
 
