@@ -4,8 +4,13 @@
 package layout
 
 import (
+	"fmt"
+	"maps"
+	"math"
+	"strings"
 	"testing"
 
+	"github.com/carlos7ags/folio/content"
 	"github.com/carlos7ags/folio/font"
 )
 
@@ -307,7 +312,7 @@ func TestBorderConflictOverflowTableNonDestructive(t *testing.T) {
 	// Reconstruct the exact grid PlanLayout resolved for page one.
 	colWidths := tbl.resolveColWidths(area.Width)
 	grid1 := tbl.buildGrid(colWidths)
-	resolveBorders(grid1, len(colWidths))
+	resolveBorders(grid1, len(colWidths), DirectionLTR)
 	headerCell1 := grid1[0].cells[0]
 	row0Cell := grid1[1].cells[0]
 
@@ -326,7 +331,7 @@ func TestBorderConflictOverflowTableNonDestructive(t *testing.T) {
 	// failed under a naive in-place-mutation implementation.
 	overflowColWidths := overflow.resolveColWidths(area.Width)
 	grid2 := overflow.buildGrid(overflowColWidths)
-	resolveBorders(grid2, len(overflowColWidths))
+	resolveBorders(grid2, len(overflowColWidths), DirectionLTR)
 	headerCell2 := grid2[0].cells[0]
 	overflowRow0Cell := grid2[1].cells[0]
 
@@ -412,5 +417,362 @@ func TestBuildOwnershipHandlesRowspanColspan(t *testing.T) {
 	}
 	if owner[2][2].cell != fCell {
 		t.Error("expected owner[2][2] to be cell F")
+	}
+}
+
+// drawPlan draws the blocks of plan at (0, 0) and returns the content stream.
+func drawPlan(plan LayoutPlan) []byte {
+	ctx := DrawContext{Stream: content.NewStream(), Page: &PageResult{}}
+	for _, b := range plan.Blocks {
+		drawBlockRecursive(b, 0, 0, ctx)
+	}
+	return ctx.Stream.Bytes()
+}
+
+// TestBorderCollapseSpace checks where borders of different widths put the
+// content of their cells: half of the widest border on a side is in the
+// cell's box, and half of the widest outer border is outside the columns
+// and rows (#523). A hidden border leaves no space. In an RTL table the
+// first column is on the right.
+func TestBorderCollapseSpace(t *testing.T) {
+	type point struct{ x, y float64 }
+	line := func(w float64) Border { return SolidBorder(w, ColorBlack) }
+	for _, tc := range []struct {
+		dir  Direction
+		want map[string]point
+	}{
+		{DirectionLTR, map[string]point{"a": {10, 5}, "b": {113, 8}, "c": {16, 34}, "d": {11, 60}, "e": {108, 62}, "f": {8, 72}}},
+		{DirectionRTL, map[string]point{"a": {118, 5}, "b": {13, 8}, "c": {16, 34}, "d": {111, 60}, "e": {8, 62}, "f": {8, 72}}},
+	} {
+		got := map[string]point{}
+		tbl := NewTable().SetBorderCollapse(true).SetDirection(tc.dir).SetColumnWidths([]float64{100, 100})
+		add := func(row *Row, name string, b CellBorders) *Cell {
+			return row.AddCellElement(&rtlTestColElement{width: 10, height: 10,
+				onDraw: func(x, y float64) { got[name] = point{x, -y} }}).SetPadding(0).SetBorders(b)
+		}
+		row := tbl.AddRow()
+		add(row, "a", CellBorders{Top: line(2), Left: line(4), Right: line(6)})
+		add(row, "b", CellBorders{Top: line(8), Left: line(10), Right: line(20), Bottom: line(16)})
+		add(tbl.AddRow(), "c", CellBorders{Top: line(12), Left: line(16), Bottom: line(14)}).SetColspan(2)
+		row = tbl.AddRow()
+		add(row, "d", CellBorders{Top: line(2), Left: line(6)})
+		add(row, "e", CellBorders{Top: line(18), Bottom: line(6)})
+		add(tbl.AddRow(), "f", CellBorders{Top: Border{Style: BorderHidden}, Bottom: line(4)}).SetColspan(2)
+
+		plan := tbl.PlanLayout(LayoutArea{Width: 300, Height: 500})
+		if got := countOps(drawPlan(plan), "S"); got != 13 {
+			t.Errorf("dir %v: %d lines drawn, want 13", tc.dir, got)
+		}
+		for name, want := range tc.want {
+			if got[name] != want {
+				t.Errorf("dir %v: cell %s content at %v, want %v", tc.dir, name, got[name], want)
+			}
+		}
+		if plan.Consumed != 86 {
+			t.Errorf("dir %v: table is %v tall, want 86", tc.dir, plan.Consumed)
+		}
+		sum := 0.0
+		for _, l := range tbl.Layout(300) {
+			sum += l.Height
+		}
+		if sum != 86 {
+			t.Errorf("dir %v: lines are %v tall, want 86", tc.dir, sum)
+		}
+	}
+}
+
+// TestTableColumnWidthsIncludeBorders checks that automatic columns have
+// room for the borders of their cells: all of the width in the separated
+// model, and half of it under border-collapse, where the width of the table
+// includes the outer borders.
+func TestTableColumnWidthsIncludeBorders(t *testing.T) {
+	line := func(w float64) Border { return SolidBorder(w, ColorBlack) }
+	build := func(collapse bool) *Table {
+		tbl := NewTable().SetBorderCollapse(collapse).SetAutoColumnWidths()
+		row := tbl.AddRow()
+		row.AddCell("one two", font.Helvetica, 10).SetBorders(CellBorders{Left: line(12)})
+		row.AddCell("three four", font.Helvetica, 10).SetBorders(CellBorders{Left: line(20), Right: line(8)})
+		return tbl
+	}
+	text := func(s string) float64 { return font.Helvetica.MeasureString(s, 10) + 2*4 }
+	check := func(name string, tbl *Table, want ...float64) {
+		t.Helper()
+		for i, got := range tbl.resolveColWidths(300) {
+			if math.Abs(got-want[i]) > 1e-9 {
+				t.Errorf("%s: column %d is %v wide, want %v", name, i, got, want[i])
+			}
+		}
+	}
+	one, two := text("one two"), text("three four")
+	check("separate", build(false), 12+one, 20+two+8)
+	check("collapse", build(true), 6+one+10, 10+two+4)
+
+	spanned := build(true)
+	spanned.AddRow().AddCell("a longer line of text", font.Helvetica, 10).SetColspan(2).SetBorders(CellBorders{Left: line(60), Right: line(40)})
+	extra := (30 + text("a longer line of text") + 20 - (6 + one + 10) - (10 + two + 4)) / 2
+	check("colspan", spanned, 6+one+10+extra, 10+two+4+extra)
+
+	// The outer borders take 6pt on the left and 4pt on the right.
+	scale := func(total float64) (float64, float64) {
+		k := total / (6 + one + 10 + 10 + two + 4)
+		return k * (6 + one + 10), k * (10 + two + 4)
+	}
+	a, b := scale(290)
+	check("100% wide", build(true).SetMinWidthUnit(Pct(100)), a, b)
+	a, b = scale(190)
+	check("200pt wide", build(true).SetMinWidth(200), a, b)
+	check("wider than the page", build(true).SetMinWidth(400), 6+one+10, 10+two+4)
+}
+
+// TestBorderCollapseNestedTablesMeasuredOnce checks that a table in a cell is
+// laid out once to measure the cell, also when the border next to it belongs
+// to another cell. Twice at each level is 2^n times for n nested tables.
+func TestBorderCollapseNestedTablesMeasuredOnce(t *testing.T) {
+	calls := 0
+	var e Element = countingElement{NewParagraph("x", font.Helvetica, 10), &calls}
+	for range 10 {
+		tbl := NewTable().SetBorderCollapse(true)
+		row := tbl.AddRow()
+		row.AddCellElement(e).SetBorders(CellBorders{})
+		row.AddCell("x", font.Helvetica, 10).SetBorders(CellBorders{Left: SolidBorder(2, ColorBlack)})
+		e = tbl
+	}
+	if e.PlanLayout(LayoutArea{Width: 1e6, Height: 1000}); calls != 1 {
+		t.Errorf("content of 10 nested tables laid out %d times, want once", calls)
+	}
+}
+
+// TestBorderCollapseChangedAfterLayout checks that a table that was laid out
+// before and then changed is laid out as a new table with that change.
+func TestBorderCollapseChangedAfterLayout(t *testing.T) {
+	line := func(w float64) Border { return SolidBorder(w, ColorBlack) }
+	build := func() *Table {
+		tbl := NewTable().SetBorderCollapse(true).SetColumnWidths([]float64{60, 60})
+		row := tbl.AddRow()
+		row.AddCell("a", font.Helvetica, 10).SetBorders(CellBorders{Left: line(12), Right: line(20)})
+		row.AddCell("one two", font.Helvetica, 10).SetBorders(CellBorders{})
+		row = tbl.AddRow()
+		row.AddCell("one two on", font.Helvetica, 10).SetBorders(CellBorders{})
+		row.AddCell("d", font.Helvetica, 10).SetBorders(CellBorders{})
+		return tbl
+	}
+	area := LayoutArea{Width: 200, Height: 500}
+	height := func(tbl *Table) (h float64) {
+		for _, l := range tbl.Layout(area.Width) {
+			h += l.Height
+		}
+		return h
+	}
+	for name, change := range map[string]func(*Table){
+		"direction": func(tbl *Table) { tbl.SetDirection(DirectionRTL) },
+		"borders":   func(tbl *Table) { tbl.rows[0].cells[1].SetBorders(CellBorders{Right: line(30)}) },
+		"rowspan":   func(tbl *Table) { tbl.rows[0].cells[0].SetRowspan(2) },
+	} {
+		tbl, want := build(), build()
+		tbl.PlanLayout(area)
+		change(tbl)
+		change(want)
+		if got, want := height(tbl), height(want); got != want {
+			t.Errorf("%s: %v tall, want %v", name, got, want)
+		}
+		if got, want := drawPlan(tbl.PlanLayout(area)), drawPlan(want.PlanLayout(area)); string(got) != string(want) {
+			t.Errorf("%s: drawn as\n%s\nwant\n%s", name, got, want)
+		}
+	}
+
+	// The columns stay the same on the next page of one table.
+	tbl := NewTable().SetBorderCollapse(true).SetAutoColumnWidths()
+	tbl.AddRow().AddCell("a long first row", font.Helvetica, 10).SetBorders(CellBorders{Left: line(40)})
+	tbl.AddRow().AddCell("b", font.Helvetica, 10).SetBorders(CellBorders{})
+	next := tbl.PlanLayout(LayoutArea{Width: 200, Height: 30}).Overflow.(*Table)
+	if got, want := next.resolveColWidths(200)[0], tbl.resolveColWidths(200)[0]; got != want || next.edgeLeft != 20 {
+		t.Errorf("next page: column %v wide, %v from the left, want %v and 20", got, next.edgeLeft, want)
+	}
+
+	// The table's own border goes around the columns and the outer borders.
+	tbl = NewTable().SetBorderCollapse(true).SetColumnWidths([]float64{60}).SetBoxBorders(CellBorders{Right: line(2)})
+	tbl.AddRow().AddCell("a", font.Helvetica, 10).SetBorders(CellBorders{Left: line(40)})
+	ctx := DrawContext{Stream: content.NewStream()}
+	tbl.PlanLayout(area).Blocks[0].Draw(ctx, 0, 0)
+	if got := string(ctx.Stream.Bytes()); !strings.Contains(got, "81 -20 m\n") {
+		t.Errorf("table border drawn as\n%s\nwant it at x=81", got)
+	}
+}
+
+// TestBorderCollapseFooterAfterBreak checks the border between the last row
+// of a page and the footer repeated below it: it takes space on both sides,
+// although the last row of the table and the footer share another border.
+// Separated borders stay in the box of their own cell.
+func TestBorderCollapseFooterAfterBreak(t *testing.T) {
+	build := func(collapse bool, rowBottom, lastBottom, footerTop Border) *Table {
+		tbl := NewTable().SetBorderCollapse(collapse).SetColumnWidths([]float64{100})
+		for range 4 {
+			tbl.AddRow().AddCell("row", font.Helvetica, 10).SetBorders(CellBorders{Bottom: rowBottom})
+		}
+		tbl.AddRow().AddCell("row", font.Helvetica, 10).SetBorders(CellBorders{Bottom: lastBottom})
+		tbl.AddFooterRow().AddCell("total", font.Helvetica, 10).SetBorders(CellBorders{Top: footerTop})
+		return tbl
+	}
+	// Rows are 20pt tall without borders.
+	double, solid := DoubleBorder(8, ColorBlack), SolidBorder(8, ColorBlack)
+	for _, tc := range []struct {
+		name                             string
+		rowBottom, lastBottom, footerTop Border
+		height, rows, last, consumed     float64
+		lines                            int
+	}{
+		{"footer border, short", Border{}, Border{}, double, 107, 3, 24, 88, 2},
+		{"footer border", Border{}, Border{}, double, 108, 4, 24, 108, 2},
+		{"row border, short", solid, Border{}, Border{}, 103, 2, 28, 76, 2},
+		{"row border", solid, Border{}, Border{}, 104, 3, 28, 104, 3},
+		{"border on the next page", Border{}, solid, Border{}, 100, 4, 20, 100, 0},
+		{"separated", solid, solid, solid, 111, 2, 28, 84, 3},
+	} {
+		plan := build(tc.name != "separated", tc.rowBottom, tc.lastBottom, tc.footerTop).PlanLayout(LayoutArea{Width: 100, Height: tc.height})
+		rows := plan.Blocks[0].Children
+		if got := float64(len(rows) - 1); got != tc.rows || plan.Consumed != tc.consumed {
+			t.Errorf("%s: %v rows, %v tall, want %v rows, %v tall", tc.name, got, plan.Consumed, tc.rows, tc.consumed)
+		}
+		if last := rows[len(rows)-2]; last.Height != tc.last {
+			t.Errorf("%s: row above the footer is %v tall, want %v", tc.name, last.Height, tc.last)
+		}
+		if got := countOps(drawPlan(plan), "S"); got != tc.lines {
+			t.Errorf("%s: %d lines drawn, want %d", tc.name, got, tc.lines)
+		}
+	}
+
+	// Without a header, no row is above the footer when none fits.
+	if got := build(true, solid, solid, solid).PlanLayout(LayoutArea{Width: 100, Height: 25}).Status; got != LayoutNothing {
+		t.Errorf("no room for a row: status %v, want LayoutNothing", got)
+	}
+}
+
+// TestBorderCollapseFooterBelowRowspan is TestBorderCollapseFooterAfterBreak
+// with cells that span the rows on both sides of the border.
+func TestBorderCollapseFooterBelowRowspan(t *testing.T) {
+	solid := SolidBorder(8, ColorBlack)
+	for _, tc := range []struct {
+		name                 string
+		rowBottom, footerTop CellBorders
+	}{
+		{"footer border", CellBorders{}, CellBorders{Top: solid}},
+		{"row border", CellBorders{Bottom: solid}, CellBorders{}},
+	} {
+		got := map[string]float64{}
+		add := func(row *Row, name string, height float64, b CellBorders) *Cell {
+			return row.AddCellElement(&rtlTestColElement{width: 10, height: height,
+				onDraw: func(_, y float64) { got[name] = -y }}).SetPadding(0).SetBorders(b).SetVAlign(VAlignBottom)
+		}
+		tbl := NewTable().SetBorderCollapse(true).SetColumnWidths([]float64{100, 50, 50})
+		row := tbl.AddRow()
+		add(row, "span", 15, tc.rowBottom).SetRowspan(2)
+		add(row, "a", 10, CellBorders{}).SetColspan(2)
+		row = tbl.AddRow()
+		add(row, "b", 10, tc.rowBottom)
+		add(row, "short", 6, tc.rowBottom)
+		add(tbl.AddRow(), "next page", 10, CellBorders{}).SetColspan(3)
+		row = tbl.AddFooterRow()
+		add(row, "footer span", 15, tc.footerTop).SetRowspan(2)
+		add(row, "c", 10, tc.footerTop).SetVAlign(VAlignTop)
+		add(row, "low", 6, tc.footerTop)
+		add(tbl.AddFooterRow(), "d", 10, CellBorders{}).SetColspan(2)
+
+		// The rows are 10, 14, 14 and 10pt tall.
+		plan := tbl.PlanLayout(LayoutArea{Width: 200, Height: 57})
+		drawPlan(plan)
+		want := map[string]float64{"a": 0, "span": 5, "b": 10, "short": 14, "c": 28, "low": 32, "footer span": 33, "d": 38}
+		if plan.Consumed != 48 || !maps.Equal(got, want) {
+			t.Errorf("%s: %v tall, content at %v, want 48 tall, %v", tc.name, plan.Consumed, got, want)
+		}
+	}
+
+	// A cell cut by the page break has no border above the footer.
+	tbl := NewTable().SetBorderCollapse(true).SetColumnWidths([]float64{100, 100})
+	row := tbl.AddRow()
+	row.AddCell("span", font.Helvetica, 10).SetRowspan(4).SetBorders(CellBorders{Bottom: solid})
+	for i := range 4 {
+		if i > 0 {
+			row = tbl.AddRow()
+		}
+		row.AddCell("row", font.Helvetica, 10).SetBorders(CellBorders{})
+	}
+	tbl.AddFooterRow().AddCell("total", font.Helvetica, 10).SetColspan(2).SetBorders(CellBorders{})
+	plan := tbl.PlanLayout(LayoutArea{Width: 200, Height: 80})
+	if rows, lines := len(plan.Blocks[0].Children), countOps(drawPlan(plan), "S"); rows != 4 || lines != 0 {
+		t.Errorf("cut cell: %d rows, %d lines drawn, want 4 rows, no lines", rows, lines)
+	}
+}
+
+// TestBorderCollapseBottomEdgeFits checks that the outer half of the bottom
+// border needs room only on the page that shows the last row.
+func TestBorderCollapseBottomEdgeFits(t *testing.T) {
+	tbl := NewTable().SetBorderCollapse(true).SetColumnWidths([]float64{100})
+	for range 3 {
+		tbl.AddRow().AddCell("row", font.Helvetica, 10).SetBorders(CellBorders{Bottom: SolidBorder(2, ColorBlack)})
+	}
+	// The rows are 21, 22 and 22pt tall, and 1pt of the last border is below.
+	for _, tc := range []struct{ height, rows, consumed float64 }{{43, 2, 43}, {65, 2, 43}, {66, 3, 66}} {
+		plan := tbl.PlanLayout(LayoutArea{Width: 100, Height: tc.height})
+		if got := float64(len(plan.Blocks[0].Children)); got != tc.rows || plan.Consumed != tc.consumed {
+			t.Errorf("height %v: %v rows, %v tall, want %v rows, %v tall", tc.height, got, plan.Consumed, tc.rows, tc.consumed)
+		}
+	}
+}
+
+// TestBorderCollapseHiddenRowsFillPage checks that the rows built for a page
+// are enough to fill it when hidden borders make them shorter than their own
+// borders would.
+func TestBorderCollapseHiddenRowsFillPage(t *testing.T) {
+	tbl := NewTable().SetBorderCollapse(true).SetColumnWidths([]float64{100})
+	for range 40 {
+		tbl.AddRow().AddCell("row", font.Helvetica, 10).
+			SetBorders(CellBorders{Top: Border{Style: BorderHidden}, Bottom: SolidBorder(8, ColorBlack)})
+	}
+	// Rows are 20pt tall: 10 fit, and the next one shows that they are all.
+	if grid, truncated := tbl.buildGridUpTo([]float64{100}, 200); !truncated || len(grid) != 11 {
+		t.Errorf("built %d rows (truncated %v), want 11", len(grid), truncated)
+	}
+}
+
+// TestBorderCollapseCellText checks that a cell's text is wrapped and aligned
+// in the room its borders leave.
+func TestBorderCollapseCellText(t *testing.T) {
+	tbl := NewTable().SetBorderCollapse(true).SetColumnWidths([]float64{60, 60})
+	row := tbl.AddRow()
+	row.AddCell("one two", font.Helvetica, 10).SetBorders(CellBorders{})
+	row.AddCell("x", font.Helvetica, 10).SetBorders(CellBorders{Left: SolidBorder(40, ColorBlack)})
+	if got := tbl.PlanLayout(LayoutArea{Width: 120, Height: 500}).Consumed; got != 32 {
+		t.Errorf("row is %v tall, want 32 (two lines of 12pt and 8pt padding)", got)
+	}
+
+	// The text has the 78pt from x=24 to x=102 and the 44pt from y=10 to
+	// y=54. Its baseline is 11pt below the top of a 12pt line.
+	w := font.Helvetica.MeasureString("text", 10)
+	for _, tc := range []struct {
+		align  Align
+		valign VAlign
+		x, y   float64
+	}{
+		{AlignLeft, VAlignTop, 24, 10 + 11},
+		{AlignCenter, VAlignMiddle, 24 + (78-w)/2, 26 + 11},
+		{AlignRight, VAlignBottom, 102 - w, 42 + 11},
+	} {
+		tbl := NewTable().SetBorderCollapse(true).SetColumnWidths([]float64{100, 20})
+		row := tbl.AddRow()
+		row.AddCell("text", font.Helvetica, 10).SetAlign(tc.align).SetVAlign(tc.valign).
+			SetBorders(CellBorders{Top: SolidBorder(6, ColorBlack), Right: SolidBorder(8, ColorBlack), Bottom: SolidBorder(10, ColorBlack), Left: SolidBorder(20, ColorBlack)})
+		row.AddCellElement(&rtlTestColElement{width: 10, height: 60}).SetPadding(0).SetBorders(CellBorders{})
+		stream := string(drawPlan(tbl.PlanLayout(LayoutArea{Width: 200, Height: 500})))
+		var x, y float64
+		for line := range strings.Lines(stream) {
+			if strings.HasSuffix(line, " Td\n") {
+				if _, err := fmt.Sscan(line, &x, &y); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if math.Abs(x-tc.x) > 0.01 || math.Abs(-y-tc.y) > 0.01 {
+			t.Errorf("align %v, %v: text at (%v, %v), want (%v, %v)", tc.align, tc.valign, x, -y, tc.x, tc.y)
+		}
 	}
 }

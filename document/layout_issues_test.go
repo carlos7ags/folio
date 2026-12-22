@@ -83,9 +83,16 @@ func pageStrokes(t *testing.T, r *reader.PdfReader, i int) []strokeSeg {
 // TestHTMLTableCellBorderTakesSpace checks that a cell's bottom border is
 // part of the cell box, so the next row starts below it, and that a double
 // border draws two lines of a third of its width inside that space (#523).
+// Under border-collapse half of the width goes to each row.
 func TestHTMLTableCellBorderTakesSpace(t *testing.T) {
+	for _, model := range []string{"separate", "collapse"} {
+		t.Run(model, func(t *testing.T) { testTableCellBorderTakesSpace(t, model) })
+	}
+}
+
+func testTableCellBorderTakesSpace(t *testing.T, model string) {
 	render := func(border string) *reader.PdfReader {
-		return renderHTMLOn(t, document.PageSizeLetter, `<table style="width:100%;border-spacing:0">`+
+		return renderHTMLOn(t, document.PageSizeLetter, `<table style="width:100%;border-spacing:0;border-collapse:`+model+`">`+
 			`<tr><td style="border-bottom:`+border+`">first row</td></tr>`+
 			`<tr><td>second row</td></tr></table>`)
 	}
