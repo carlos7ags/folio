@@ -721,6 +721,32 @@ func (t *Table) resolveColWidthsUncached(maxWidth float64) []float64 {
 	return widths
 }
 
+// minContentWidth returns the width below which a cell has to break its content
+// inside a word. The declared cell widths do not count.
+func (t *Table) minContentWidth() float64 {
+	t.applyBorderModel()
+	colMin, widest := make([]float64, t.numCols()), 0.0
+	for _, row := range t.rows {
+		col := 0
+		for _, cell := range row.cells {
+			c := *cell
+			c.hintW, c.hintWUnit = 0, nil
+			w, _ := cellIntrinsicWidths(&c, 0)
+			if c.colspan > 1 {
+				widest = max(widest, w)
+			} else {
+				colMin[col] = max(colMin[col], w)
+			}
+			col += c.colspan
+		}
+	}
+	total := 0.0
+	for _, w := range colMin {
+		total += w
+	}
+	return max(total, widest) + t.totalSpacingH(len(colMin))
+}
+
 // computeAutoWidths sizes columns based on cell content.
 // Algorithm:
 //  1. Measure each cell's MinWidth (longest word) and MaxWidth (single line).

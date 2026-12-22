@@ -413,6 +413,9 @@ func (f *Flex) planRow(area LayoutArea) LayoutPlan {
 			if itemPlans[j].Consumed >= lineCrossSize-0.01 {
 				continue // already at or above line height
 			}
+			if itemPlans[j].Status != LayoutFull {
+				continue // continues on the next page
+			}
 			align := f.alignItems
 			if item.alignSelf != nil {
 				align = *item.alignSelf

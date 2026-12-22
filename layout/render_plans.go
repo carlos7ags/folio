@@ -75,13 +75,9 @@ func (r *Renderer) renderWithPlans() []PageResult {
 		})
 	}
 
-	// Float tracking: active floats reduce available width for subsequent elements.
-	type activeFloat struct {
-		side         FloatSide
-		width        float64 // width consumed by the float (including margin)
-		remainHeight float64 // how much vertical space the float still occupies
-	}
-	var floats []activeFloat
+	// Float tracking: active floats reduce available width for subsequent
+	// elements. Their top and bottom are measured from curY.
+	var floats []placedFloat
 
 	// keepMark snapshots the page state just before an element that asks
 	// to be kept with the next one (a Heading) was placed, together with
@@ -94,7 +90,7 @@ func (r *Renderer) renderWithPlans() []PageResult {
 		elems           []Element
 		blocks          int
 		curY, remaining float64
-		floats          []activeFloat
+		floats          []placedFloat
 		active          bool
 	}
 	var keepMark keepWithNextMark
@@ -116,26 +112,17 @@ func (r *Renderer) renderWithPlans() []PageResult {
 
 	// effectiveWidth returns the available width accounting for active floats.
 	effectiveWidth := func() (width, leftOffset float64) {
-		w := maxWidth
-		off := 0.0
-		for _, f := range floats {
-			w -= f.width
-			if f.side == FloatLeft {
-				off += f.width
-			}
-		}
-		if w < 0 {
-			w = 0
-		}
-		return w, off
+		fc := floatContext{floats}
+		return fc.available(maxWidth, 0)
 	}
 
 	// consumeFloatHeight reduces float remaining heights after content is placed.
 	consumeFloatHeight := func(h float64) {
 		alive := floats[:0]
 		for _, f := range floats {
-			f.remainHeight -= h
-			if f.remainHeight > 0 {
+			f.top -= h
+			f.bottom -= h
+			if f.bottom > 0 {
 				alive = append(alive, f)
 			}
 		}
@@ -148,7 +135,7 @@ func (r *Renderer) renderWithPlans() []PageResult {
 		blocks          int
 		curY, remaining float64
 		atPageTop       bool
-		floats          []activeFloat
+		floats          []placedFloat
 	}
 	var bodyMark floatMark
 
@@ -224,16 +211,6 @@ func (r *Renderer) renderWithPlans() []PageResult {
 			continue
 		}
 
-		if _, ok := elem.(*Float); ok && len(bodyPending) == 0 {
-			bodyMark = floatMark{
-				blocks:    len(curBlocks),
-				curY:      curY,
-				remaining: remainingHeight,
-				atPageTop: atPageTop,
-				floats:    append([]activeFloat(nil), floats...),
-			}
-		}
-
 		// CSS clear: advance past active floats before placing this element.
 		if cl, ok := baseElement(elem).(Clearable); ok {
 			cv := cl.ClearValue()
@@ -241,8 +218,8 @@ func (r *Renderer) renderWithPlans() []PageResult {
 				maxRemain := 0.0
 				for _, f := range floats {
 					if cv == "both" || (cv == "left" && f.side == FloatLeft) || (cv == "right" && f.side == FloatRight) {
-						if f.remainHeight > maxRemain {
-							maxRemain = f.remainHeight
+						if f.bottom > maxRemain {
+							maxRemain = f.bottom
 						}
 					}
 				}
@@ -265,19 +242,12 @@ func (r *Renderer) renderWithPlans() []PageResult {
 		// them (same mechanics as clear:both). A block whose minimum content
 		// width exceeds the space left by the floats cannot sit beside them.
 		if !isFloatElem && len(floats) > 0 {
-			if m, ok := elem.(Measurable); ok && m.MinWidth() > availWidth+0.01 {
-				maxRemain := 0.0
-				for _, f := range floats {
-					if f.remainHeight > maxRemain {
-						maxRemain = f.remainHeight
-					}
-				}
-				if maxRemain > 0 {
-					curY += maxRemain
-					remainingHeight -= maxRemain
-					consumeFloatHeight(maxRemain)
-					availWidth, leftOffset = effectiveWidth()
-				}
+			fc := floatContext{floats}
+			if drop := fc.blockTop(elem, maxWidth, 0); drop > 0 {
+				curY += drop
+				remainingHeight -= drop
+				consumeFloatHeight(drop)
+				availWidth, leftOffset = effectiveWidth()
 			}
 		}
 
@@ -294,14 +264,40 @@ func (r *Renderer) renderWithPlans() []PageResult {
 		// State before this element is placed, for a keep-with-next mark.
 		// Taken now because placing the element consumes float height.
 		keepsNext := false
-		var markFloats []activeFloat
+		var markFloats []placedFloat
 		if kn, ok := baseElement(elem).(interface{ KeepWithNext() bool }); ok && kn.KeepWithNext() {
 			keepsNext = true
-			markFloats = append([]activeFloat(nil), floats...)
+			markFloats = append([]placedFloat(nil), floats...)
 		}
 		markBlocks, markY, markRemaining := len(curBlocks), curY, remainingHeight
 
 		plan := elem.PlanLayout(area)
+
+		// A float with no room beside the active ones starts a new row. The
+		// rows above are then complete, and a heading has them under it,
+		// unless they run off the page: then they move with the float.
+		top, offPage := 0.0, false
+		if isFloatElem {
+			fc := floatContext{floats}
+			plan, top = fc.findRow(plan, area, 0)
+			if len(bodyPending) > 0 && top > floats[len(floats)-1].top {
+				above := floatContext{floats[len(bodyMark.floats):]}
+				offPage = above.lowestBottom() > remainingHeight+floatTolerance
+				if !offPage {
+					bodyPending = nil
+					keepMark = keepWithNextMark{}
+				}
+			}
+			if len(bodyPending) == 0 {
+				bodyMark = floatMark{
+					blocks:    len(curBlocks),
+					curY:      curY,
+					remaining: remainingHeight,
+					atPageTop: atPageTop,
+					floats:    append([]placedFloat(nil), floats...),
+				}
+			}
+		}
 
 		// If this element is a float, place it beside any floats already
 		// active on the same side so multiple floats stack instead of
@@ -313,22 +309,16 @@ func (r *Renderer) renderWithPlans() []PageResult {
 				continue
 			}
 			isFloat = true
-			var sameSide float64
-			for _, f := range floats {
-				if f.side == b.floatInfo.side {
-					sameSide += f.width
-				}
-			}
-			if b.floatInfo.side == FloatLeft {
+			fi := b.floatInfo
+			fc := floatContext{floats}
+			sameSide := fc.place(fi, top)
+			floats = fc.floats
+			if fi.side == FloatLeft {
 				b.X += sameSide
 			} else {
 				b.X -= sameSide
 			}
-			floats = append(floats, activeFloat{
-				side:         b.floatInfo.side,
-				width:        b.floatInfo.floatWidth,
-				remainHeight: b.floatInfo.height,
-			})
+			b.Y += top
 		}
 
 		// Offset in-flow blocks past active left floats.
@@ -353,12 +343,13 @@ func (r *Renderer) renderWithPlans() []PageResult {
 				bodyPending = append(bodyPending, elem)
 			} else {
 				consumeFloatHeight(plan.Consumed)
+				pending := bodyPending
 				bodyPending = nil
 				switch {
 				case !keepsNext:
 					keepMark = keepWithNextMark{}
 				case keepMark.active:
-					keepMark.elems = append(keepMark.elems, elem)
+					keepMark.elems = append(append(keepMark.elems, pending...), elem)
 				case !atPageTop:
 					keepMark = keepWithNextMark{
 						elems:     []Element{elem},
@@ -402,7 +393,7 @@ func (r *Renderer) renderWithPlans() []PageResult {
 		case LayoutNothing:
 			if !atPageTop {
 				var moved []Element
-				if !isFloatElem {
+				if !isFloatElem || offPage {
 					moved = rollbackFloats()
 					moved = append(rollbackKeepWithNext(), moved...)
 				}
