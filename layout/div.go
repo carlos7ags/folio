@@ -605,10 +605,18 @@ func (d *Div) maxWidthBox() float64 {
 	if d.width > 0 {
 		return d.width
 	}
-	maxW := 0.0
+	maxW, row := 0.0, 0.0
 	for _, elem := range d.elements {
 		if m, ok := elem.(Measurable); ok {
-			if w := m.MaxWidth(); w > maxW {
+			w := m.MaxWidth()
+			if _, isFloat := elem.(*Float); isFloat {
+				// Floats that follow each other share a row.
+				row += w
+				w = row
+			} else {
+				row = 0
+			}
+			if w > maxW {
 				maxW = w
 			}
 		}
@@ -808,8 +816,9 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	// A box with a definite/limited height (or aspect-ratio) or one that clips
 	// with overflow:hidden is meant to contain or clip its content, not
 	// fragment it, so the fit guard below stays off for those.
-	paginateOverflow := d.heightUnit == nil && d.aspectRatio == 0 &&
-		d.maxHeightUnit == nil && d.maxHeight == 0 && (d.overflow != "hidden" || d.continued)
+	autoHeight := d.heightUnit == nil && d.aspectRatio == 0 &&
+		d.maxHeightUnit == nil && d.maxHeight == 0
+	paginateOverflow := autoHeight && (d.overflow != "hidden" || d.continued)
 
 	// definiteFits is true when the box has a definite height and the
 	// whole box fits in the area.
@@ -824,7 +833,8 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 	// otherwise the container would return LayoutNothing and the renderer
 	// could only force-place it whole at unbounded height, drawing every
 	// sibling after the oversized child off the bottom of the page.
-	atTop := func() bool { return area.AtFragmentTop && fittedInFlow == 0 }
+	// A complete row of floats does count as progress: it stays on this page.
+	atTop := func() bool { return area.AtFragmentTop && fittedInFlow == 0 && mark.blocks == 0 }
 
 	// keep snapshots the state before the first of the latest run of
 	// placed in-flow children that each keep with the child after them
@@ -871,6 +881,23 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 					// rather than defer it forever.
 					plan = elem.PlanLayout(LayoutArea{Width: innerWidth, Height: 1e9})
 				}
+				// A box that only clips has no height to clip at: its rows
+				// continue on the next page too.
+				room := remaining
+				if !autoHeight {
+					room = 1e9
+				}
+				plan, top := fc.findRow(plan, LayoutArea{Width: innerWidth, Height: room}, curY)
+				if n := len(fc.floats); n > 0 && top > fc.floats[n-1].top {
+					// The float starts a new row. The rows above are complete
+					// and stay on this page if it moves to the next one, unless
+					// they run off the page and have room to gain there.
+					above := floatContext{fc.floats[mark.floats:]}
+					if above.lowestBottom() <= curY+remaining+floatTolerance || atTop() {
+						mark = flowMark{len(fittedBlocks), n, len(floatTails), curY, remaining}
+						pendingFloats = nil
+					}
+				}
 				if plan.Status == LayoutNothing {
 					// The float does not fit in the space left. Skipping it
 					// here dropped it outright: it was neither placed nor
@@ -885,14 +912,14 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 						continue
 					}
 					fi := block.floatInfo
-					shift := fc.place(fi.side, fi.floatWidth, fi.height, curY)
+					shift := fc.place(fi, top)
 					if fi.side == FloatLeft {
 						block.X += d.padding.Left + shift
 					} else {
 						block.X -= shift
 						block.X += d.padding.Left
 					}
-					block.Y += curY
+					block.Y += top
 					fittedBlocks = append(fittedBlocks, block)
 				}
 				pendingFloats = append(pendingFloats, elem)
@@ -923,13 +950,11 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 			avail, leftOff := fc.available(innerWidth, curY)
 
 			// A block whose minimum width exceeds the space beside the floats
-			// cannot sit there: drop it below all active floats.
-			if m, ok := elem.(Measurable); ok && m.MinWidth() > avail+0.01 {
-				if ny := fc.dropBelowAll(curY); ny > curY {
-					remaining -= ny - curY
-					curY = ny
-					avail, leftOff = fc.available(innerWidth, curY)
-				}
+			// cannot sit there: drop it below them, row by row.
+			if ny := fc.blockTop(elem, innerWidth, curY); ny > curY {
+				remaining -= ny - curY
+				curY = ny
+				avail, leftOff = fc.available(innerWidth, curY)
 			}
 
 			plan := elem.PlanLayout(LayoutArea{Width: avail, Height: remaining, AtFragmentTop: atTop()})
@@ -949,7 +974,7 @@ func (d *Div) PlanLayout(area LayoutArea) LayoutPlan {
 				// page, where deferring gains no room: there the oversized
 				// child is placed (overflowing) and the siblings after it
 				// paginate normally.
-				if paginateOverflow && plan.Consumed > remaining+0.01 && (fittedInFlow > 0 || (len(fittedBlocks) > 0 && !area.AtFragmentTop)) {
+				if paginateOverflow && plan.Consumed > remaining+0.01 && (fittedInFlow > 0 || mark.blocks > 0 || (len(fittedBlocks) > 0 && !area.AtFragmentTop)) {
 					deferWith(idx, elem)
 					break
 				}

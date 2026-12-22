@@ -18,6 +18,7 @@ type drawSpy struct {
 type spyDraw struct {
 	id     int
 	page   int
+	x      float64
 	topY   float64
 	height float64
 }
@@ -33,8 +34,8 @@ func (s *drawSpy) PlanLayout(area LayoutArea) LayoutPlan {
 		Blocks: []PlacedBlock{{
 			Width:  s.width,
 			Height: s.height,
-			Draw: func(ctx DrawContext, _, topY float64) {
-				*draws = append(*draws, spyDraw{id: id, page: ctx.PageIdx, topY: topY, height: h})
+			Draw: func(ctx DrawContext, x, topY float64) {
+				*draws = append(*draws, spyDraw{id: id, page: ctx.PageIdx, x: x, topY: topY, height: h})
 			},
 		}},
 	}

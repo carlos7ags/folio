@@ -491,6 +491,69 @@ func TestParagraphWrapsBesideFloatInDiv(t *testing.T) {
 	}
 }
 
+// TestFloatColumnsWrap renders three columns of 50%. The third goes below the
+// first two, and the text after them goes beside it.
+func TestFloatColumnsWrap(t *testing.T) {
+	const columns = `<style>.col{float:left;width:50%;}</style>
+<div class="col">first</div><div class="col">second</div><div class="col">third</div>
+<p style="margin:0">after</p>`
+	for name, htmlStr := range map[string]string{
+		"body": columns,
+		"div":  `<div style="padding:4px">` + columns + `</div>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			at := map[string]reader.TextSpan{}
+			for _, s := range renderHTMLSpans(t, htmlStr) {
+				at[strings.TrimSpace(s.Text)] = s
+			}
+			first, second, third, after := at["first"], at["second"], at["third"], at["after"]
+			if second.Y != first.Y || second.X < first.X+200 {
+				t.Errorf("second column at (%.1f, %.1f), want it beside the first at (%.1f, %.1f)", second.X, second.Y, first.X, first.Y)
+			}
+			if third.X != first.X || third.Y >= first.Y {
+				t.Errorf("third column at (%.1f, %.1f), want it below the first at (%.1f, %.1f)", third.X, third.Y, first.X, first.Y)
+			}
+			if after.Y != third.Y || after.X < third.X+200 {
+				t.Errorf("text at (%.1f, %.1f), want it beside the third column at (%.1f, %.1f)", after.X, after.Y, third.X, third.Y)
+			}
+		})
+	}
+}
+
+// TestFloatHeaderStaysOnOneRow renders page headers with a float that has no
+// width, or is a table. Such a float is drawn as wide as the line, but it goes
+// below its neighbor only when its content does not fit beside it. A table in
+// the flow goes below when its columns do not fit.
+func TestFloatHeaderStaysOnOneRow(t *testing.T) {
+	for _, tc := range []struct {
+		name, html string
+		below      bool
+	}{
+		{"left and right", `<div style="float:left;max-width:50%;background:#eee">first line of an address that is too long for half of the page and goes on for more than one full line</div>
+<div style="float:right;text-align:right">second</div>`, false},
+		{"logo and name", `<div style="float:left;width:80px;height:60px">first</div><div style="float:left;padding-left:10px">second</div>`, false},
+		{"logo and table", `<div style="float:left;width:80px;height:60px">first</div><table style="float:left"><tr><td>second</td></tr></table>`, false},
+		{"logo and columns", `<div style="float:left;width:80px;height:60px">first</div><div style="float:left;column-count:2"><p style="margin:0">second</p></div>`, false},
+		{"table and box", `<table style="float:left;width:50%"><tr><td>first</td></tr></table><div style="float:right;width:45%">second</div>`, false},
+		{"table after a float", `<div style="float:left;width:50%">first</div><table style="width:50%"><tr><td>second</td></tr></table>`, false},
+		{"wide table after a float", `<div style="float:left;width:75%">first</div><table style="width:100%"><tr><td>second</td><td>abcdefghijklmnopqrstuvwxyz</td></tr></table>`, true},
+		{"wide table with margins after a float", `<div style="float:left;width:75%">first</div><table style="width:100%;margin:2px 0"><tr><td>second</td><td>abcdefghijklmnopqrstuvwxyz</td></tr></table>`, true},
+		{"table with no room", `<div style="float:left;width:50%">first</div><table style="float:left;width:60%"><tr><td>second</td></tr></table>`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := map[string]reader.TextSpan{}
+			for _, s := range renderHTMLSpans(t, tc.html) {
+				at[strings.TrimSpace(s.Text)] = s
+			}
+			first, second := at["first"], at["second"]
+			beside := math.Abs(second.Y-first.Y) < 10 && second.X > first.X+60
+			if second.Text == "" || beside == tc.below {
+				t.Errorf("first at (%.1f, %.1f), second at (%.1f, %.1f), want below = %v", first.X, first.Y, second.X, second.Y, tc.below)
+			}
+		})
+	}
+}
+
 // renderHTMLSpans renders an HTML string to a single-page A4 PDF and returns
 // the extracted text spans.
 func renderHTMLSpans(t *testing.T, htmlStr string) []reader.TextSpan {

@@ -71,6 +71,7 @@ func (f *Float) PlanLayout(area LayoutArea) LayoutPlan {
 			floatWidth = b.X + b.Width
 		}
 	}
+	info := f.info(floatWidth, floatHeight)
 	floatWidth += f.margin
 
 	// Position the content based on float side.
@@ -85,12 +86,8 @@ func (f *Float) PlanLayout(area LayoutArea) LayoutPlan {
 		Width:    floatWidth,
 		Height:   floatHeight,
 		Children: plan.Blocks,
-		floatInfo: &floatBlockInfo{
-			side:       f.side,
-			floatWidth: floatWidth,
-			height:     floatHeight,
-		},
 	}
+	block.floatInfo = info
 
 	// The unplaced rest of a split float continues as a float on the same
 	// side; returned bare it would resume as in-flow content.
@@ -105,6 +102,36 @@ func (f *Float) PlanLayout(area LayoutArea) LayoutPlan {
 		Blocks:   []PlacedBlock{block},
 		Overflow: overflow,
 	}
+}
+
+// info describes the float when its content reaches to the given width.
+func (f *Float) info(width, height float64) *floatBlockInfo {
+	fi := &floatBlockInfo{side: f.side, floatWidth: width + f.margin, boxWidth: width, height: height}
+	content := baseElement(f.content)
+	d, isDiv := content.(*Div)
+	if isDiv {
+		fi.boxWidth += d.marginRight
+	}
+	// A box without a width, and any table, is drawn as wide as the line. CSS
+	// makes it only as wide as its content (CSS 2.1 section 10.3.5).
+	fi.cssWidth = fi.boxWidth
+	switch m, measurable := f.content.(Measurable); {
+	case isDiv && (d.widthUnit != nil || d.widthPct > 0):
+		// MaxWidth does not know a width such as 50%.
+	case measurable:
+		fi.cssWidth = min(fi.cssWidth, m.MaxWidth())
+	default:
+		switch c := content.(type) {
+		case *Table:
+			fi.cssWidth = 0
+			for _, w := range c.resolveColWidths(width) {
+				fi.cssWidth += w
+			}
+		case *Columns:
+			fi.cssWidth = 0 // unknown: stays beside the others
+		}
+	}
+	return fi
 }
 
 // MinWidth implements Measurable.
@@ -128,5 +155,7 @@ func (f *Float) MaxWidth() float64 {
 type floatBlockInfo struct {
 	side       FloatSide
 	floatWidth float64
+	boxWidth   float64 // width with its CSS margins but without the gap
+	cssWidth   float64 // boxWidth, or less when the content is narrower
 	height     float64 // how far down the float extends
 }

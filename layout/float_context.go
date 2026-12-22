@@ -3,68 +3,116 @@
 
 package layout
 
+import "math"
+
 // floatContext tracks floats placed within a single block container's content
 // coordinate space (Y increases downward, origin at the content-box top-left).
-// It mirrors the body-flow float bookkeeping in render_plans.go (activeFloat /
-// effectiveWidth / consumeFloatHeight) but records each float's absolute
-// vertical extent [top, bottom] instead of a remaining height, so queries can
-// be answered at any Y. This lets a Div lay out in-flow children beside its own
-// floats and grow to enclose them (a pragmatic display:flow-root model).
+// It records each float's vertical extent [top, bottom], so queries can be
+// answered at any Y. This lets a Div lay out in-flow children beside its own
+// floats and grow to enclose them (a pragmatic display:flow-root model). The
+// body flow in render_plans.go measures the extents from its current position
+// instead, and asks at Y 0.
 type floatContext struct {
 	floats []placedFloat
 }
 
+// floatTolerance absorbs rounding in widths and heights that add up exactly,
+// such as three columns of 33.333% or two floats of the same height.
+const floatTolerance = 0.01
+
 // placedFloat is one float occupying [top, bottom] on a given side.
 type placedFloat struct {
-	side   FloatSide
-	width  float64
-	top    float64
-	bottom float64
+	side    FloatSide
+	edge    float64 // how far it reaches into the container from its side
+	boxEdge float64 // the same without the gaps between floats and text
+	cssEdge float64 // the same with floats as narrow as CSS makes them
+	top     float64
+	bottom  float64
 }
 
-// place registers a float of the given side/width/height starting at atY and
-// returns the horizontal shift needed so same-side floats stack instead of
-// overlap (left floats accumulate from the left, right floats from the right).
-// The shift is the total width of same-side floats still occupying atY.
-func (fc *floatContext) place(side FloatSide, width, height, atY float64) float64 {
-	shift := fc.sameSideWidth(side, atY)
+// rowTop returns the first Y, from atY down, where a float fits beside the
+// floats already placed (CSS 2.1 section 9.5.1). A float never starts above an
+// earlier one. Beside a float on its side it has to stay in the container, and
+// beside one on the other side it must not run into it. A float drawn wider than
+// CSS makes it counts with its CSS width, but the next one on its side starts
+// after the drawn box, so none follows a box as wide as the line.
+func (fc *floatContext) rowTop(fi *floatBlockInfo, containerWidth, atY float64) float64 {
+	y := atY
+	if n := len(fc.floats); n > 0 {
+		y = max(y, fc.floats[n-1].top)
+	}
+	other := FloatLeft
+	if fi.side == FloatLeft {
+		other = FloatRight
+	}
+	limit := containerWidth + floatTolerance
+	for {
+		same, opposite := fc.reach(fi.side, y), fc.reach(other, y)
+		if (same.boxEdge == 0 || same.boxEdge < containerWidth-floatTolerance && same.boxEdge+fi.cssWidth <= limit) &&
+			(opposite.cssEdge == 0 || same.cssEdge+fi.cssWidth+opposite.cssEdge <= limit) {
+			return y
+		}
+		next := math.Inf(1)
+		for _, f := range fc.floats {
+			if f.bottom > y {
+				next = min(next, f.bottom)
+			}
+		}
+		y = next
+	}
+}
+
+// findRow returns the Y of the first row with room beside the other floats for
+// a float planned in the area at atY. The plan becomes LayoutNothing when the
+// float is taller than the area below that Y: it moves whole to the next page.
+// Laying it out again for the height that is left would double the work at
+// every level of nested floats.
+func (fc *floatContext) findRow(plan LayoutPlan, area LayoutArea, atY float64) (LayoutPlan, float64) {
+	if plan.Status == LayoutNothing {
+		return plan, atY
+	}
+	fi := plan.Blocks[0].floatInfo
+	top := fc.rowTop(fi, area.Width, atY)
+	if top > atY && fi.height > area.Height+atY-top+floatTolerance {
+		plan = LayoutPlan{Status: LayoutNothing}
+	}
+	return plan, top
+}
+
+// place registers a float starting at atY and returns the horizontal shift
+// needed so same-side floats stack instead of overlap (left floats accumulate
+// from the left, right floats from the right).
+func (fc *floatContext) place(fi *floatBlockInfo, atY float64) float64 {
+	beside := fc.reach(fi.side, atY)
 	fc.floats = append(fc.floats, placedFloat{
-		side:   side,
-		width:  width,
-		top:    atY,
-		bottom: atY + height,
+		side:    fi.side,
+		edge:    beside.edge + fi.floatWidth,
+		boxEdge: beside.boxEdge + fi.boxWidth,
+		cssEdge: beside.cssEdge + fi.cssWidth,
+		top:     atY,
+		bottom:  atY + fi.height,
 	})
-	return shift
+	return beside.edge
 }
 
-// sameSideWidth returns the combined width of floats on the given side that
-// still occupy atY (bottom > atY). Used for the stacking shift.
-func (fc *floatContext) sameSideWidth(side FloatSide, atY float64) float64 {
-	w := 0.0
+// reach returns the float that reaches furthest from the given side, among
+// those that end below atY.
+func (fc *floatContext) reach(side FloatSide, atY float64) (furthest placedFloat) {
 	for _, f := range fc.floats {
-		if f.side == side && f.bottom > atY {
-			w += f.width
+		if f.side == side && f.bottom > atY+floatTolerance && f.edge > furthest.edge {
+			furthest = f
 		}
 	}
-	return w
+	return furthest
 }
 
-// available returns the width remaining for in-flow content at vertical
-// position atY, accounting only for floats still occupying space there
-// (bottom > atY), plus the total width of such LEFT floats as leftOffset. When
-// no float occupies atY it returns (containerWidth, 0).
+// available returns the width remaining for in-flow content that starts at
+// atY, plus how far the LEFT floats reach as leftOffset. A row of floats
+// further down counts too, as the content may extend down to it. When no
+// float ends below atY it returns (containerWidth, 0).
 func (fc *floatContext) available(containerWidth, atY float64) (width, leftOffset float64) {
-	w := containerWidth
-	off := 0.0
-	for _, f := range fc.floats {
-		if f.bottom <= atY {
-			continue
-		}
-		w -= f.width
-		if f.side == FloatLeft {
-			off += f.width
-		}
-	}
+	off := fc.reach(FloatLeft, atY).edge
+	w := containerWidth - off - fc.reach(FloatRight, atY).edge
 	if w < 0 {
 		w = 0
 	}
@@ -96,12 +144,11 @@ func (fc *floatContext) clear(value string, atY float64) float64 {
 }
 
 // dropBelowAll returns the Y below ALL floats active at atY (max bottom), or
-// atY when none are active. Used when an in-flow block cannot fit beside the
-// floats.
+// atY when none are active. Floats in a row further down are not active yet.
 func (fc *floatContext) dropBelowAll(atY float64) float64 {
 	newY := atY
 	for _, f := range fc.floats {
-		if f.bottom <= atY {
+		if f.top > atY || f.bottom <= atY {
 			continue
 		}
 		if f.bottom > newY {
@@ -109,6 +156,43 @@ func (fc *floatContext) dropBelowAll(atY float64) float64 {
 		}
 	}
 	return newY
+}
+
+// blockTop returns the Y, from atY down, of an in-flow block. Where the block
+// cannot be made narrow enough to fit beside the floats it goes below all of
+// them, also past a gap beside the taller ones. There it may fit beside the next
+// row.
+func (fc *floatContext) blockTop(elem Element, containerWidth, atY float64) float64 {
+	minWidth := 0.0
+	if m, ok := elem.(Measurable); ok {
+		minWidth = m.MinWidth()
+	}
+	minWidth = max(minWidth, tableMinWidth(elem))
+	y := atY
+	for {
+		width, _ := fc.available(containerWidth, y)
+		next := fc.dropBelowAll(y)
+		if minWidth <= width+0.01 || next <= y {
+			return y
+		}
+		y = next
+	}
+}
+
+// tableMinWidth returns the width that the tables in elem need. MinWidth leaves
+// them out.
+func tableMinWidth(elem Element) float64 {
+	switch e := baseElement(elem).(type) {
+	case *Table:
+		return e.minContentWidth()
+	case *Div:
+		w := 0.0
+		for _, child := range e.elements {
+			w = max(w, tableMinWidth(child))
+		}
+		return w + e.padding.Left + e.padding.Right + e.marginLeft + e.marginRight
+	}
+	return 0
 }
 
 // lowestBottom returns the maximum bottom across ALL placed floats, or 0 when
