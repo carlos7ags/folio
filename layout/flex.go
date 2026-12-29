@@ -3,6 +3,8 @@
 
 package layout
 
+import "slices"
+
 // FlexDirection controls the main axis of the flex container.
 type FlexDirection int
 
@@ -57,6 +59,10 @@ type FlexItem struct {
 	marginBottom   float64     // vertical margin below item
 	marginLeft     float64     // horizontal margin (negative = extend left beyond parent)
 	marginRight    float64     // horizontal margin (negative = extend right beyond parent)
+
+	// Lazy-resolved horizontal margins (override marginLeft/marginRight
+	// when set), see SetHorizontalMarginUnits.
+	marginLeftUnit, marginRightUnit *UnitValue
 }
 
 // SetMarginTopAuto marks this flex item to absorb remaining vertical space
@@ -101,6 +107,17 @@ func (fi *FlexItem) SetMargins(top, right, bottom, left float64) *FlexItem {
 	fi.marginRight = right
 	fi.marginBottom = bottom
 	fi.marginLeft = left
+	return fi
+}
+
+// SetHorizontalMarginUnits sets the left and right margins as UnitValues,
+// resolved at layout time against the container's inner width, the same
+// width a percentage flex-basis resolves against. They override the
+// horizontal margins given to SetMargins, which still stand in for them in
+// MinWidth and MaxWidth, where no container width is known.
+func (fi *FlexItem) SetHorizontalMarginUnits(left, right UnitValue) *FlexItem {
+	fi.marginLeftUnit = &left
+	fi.marginRightUnit = &right
 	return fi
 }
 
@@ -311,10 +328,32 @@ func (f *Flex) PlanLayout(area LayoutArea) LayoutPlan {
 	if len(f.items) == 0 {
 		return LayoutPlan{Status: LayoutFull, Consumed: f.spaceBefore + f.padding.Top + f.padding.Bottom + f.spaceAfter}
 	}
+	f = f.withResolvedMargins(area.Width - f.padding.Left - f.padding.Right)
 	if f.direction == FlexColumn {
 		return f.planColumn(area)
 	}
 	return f.planRow(area)
+}
+
+// withResolvedMargins returns f with its items' lazy horizontal margins
+// resolved against innerWidth. It leaves f and its items untouched, so a
+// Flex planned at one width does not carry those margins to another.
+func (f *Flex) withResolvedMargins(innerWidth float64) *Flex {
+	if !slices.ContainsFunc(f.items, func(fi *FlexItem) bool { return fi.marginLeftUnit != nil }) {
+		return f
+	}
+	resolved := *f
+	resolved.items = make([]*FlexItem, len(f.items))
+	for i, item := range f.items {
+		if item.marginLeftUnit != nil {
+			c := *item
+			c.marginLeft = c.marginLeftUnit.Resolve(innerWidth)
+			c.marginRight = c.marginRightUnit.Resolve(innerWidth)
+			item = &c
+		}
+		resolved.items[i] = item
+	}
+	return &resolved
 }
 
 // --- Row direction layout ---
@@ -958,13 +997,16 @@ func (f *Flex) overflowFromPartialLine(line flexLine, itemPlans []LayoutPlan, wi
 	for j, item := range line.items {
 		if itemPlans[j].Status == LayoutPartial && itemPlans[j].Overflow != nil {
 			items = append(items, &FlexItem{
-				element:      itemPlans[j].Overflow,
-				basis:        widths[j],
-				alignSelf:    item.alignSelf,
-				marginLeft:   item.marginLeft,
-				marginRight:  item.marginRight,
-				marginTop:    item.marginTop,
-				marginBottom: item.marginBottom,
+				element:     itemPlans[j].Overflow,
+				basis:       widths[j],
+				alignSelf:   item.alignSelf,
+				marginLeft:  item.marginLeft,
+				marginRight: item.marginRight,
+
+				marginLeftUnit:  item.marginLeftUnit,
+				marginRightUnit: item.marginRightUnit,
+				marginTop:       item.marginTop,
+				marginBottom:    item.marginBottom,
 			})
 			continue
 		}
