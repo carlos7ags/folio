@@ -243,6 +243,14 @@ func (c *converter) convertFlex(n *html.Node, style computedStyle) []layout.Elem
 			}
 			if hasMargins {
 				item.SetMargins(childMT, childMR, childMB, childML)
+				// Percentages wait for the container's real width, as the
+				// flex-basis does: c.containerWidth may include the page
+				// margins, and a margin resolved against it is too wide
+				// for a row whose items are sized against the real one.
+				item.SetHorizontalMarginUnits(
+					cssLengthToUnitValue(childStyle.MarginLeftLength, c.containerWidth, childStyle.FontSize),
+					cssLengthToUnitValue(childStyle.MarginRightLength, c.containerWidth, childStyle.FontSize),
+				)
 				// Clear SpaceBefore/SpaceAfter on the element since the FlexItem's
 				// margins handle vertical spacing — otherwise margins are doubled.
 				if f, ok := elem.(*layout.Flex); ok {
