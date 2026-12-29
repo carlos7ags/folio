@@ -622,6 +622,10 @@ func (f *Flex) partitionRowLines(basisWidths []float64, innerWidth float64) []fl
 		return []flexLine{{items: f.items, resolvedSizes: basisWidths}}
 	}
 
+	// Percentage widths and margins that sum to 100% add up to the row's
+	// width only up to rounding, so the comparison allows for it.
+	const tolerance = 1e-6
+
 	var lines []flexLine
 	var curItems []*FlexItem
 	curWidth := 0.0
@@ -632,7 +636,7 @@ func (f *Flex) partitionRowLines(basisWidths []float64, innerWidth float64) []fl
 		if len(curItems) > 0 {
 			gapW = f.columnGap
 		}
-		if len(curItems) > 0 && curWidth+gapW+itemW > innerWidth {
+		if len(curItems) > 0 && curWidth+gapW+itemW > innerWidth+tolerance {
 			lines = append(lines, flexLine{items: curItems})
 			curItems = nil
 			curWidth = 0
