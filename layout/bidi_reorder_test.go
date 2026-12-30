@@ -139,6 +139,10 @@ func TestBidiMixedLevelWordSegments(t *testing.T) {
 		{"ص.ب123", "123ب.ص"}, // ص.ب123 → 123ب.ص
 		{"2026م", "م2026"},   // 2026م → م2026
 		{"(שלום)", "(םולש)"}, // uniform RTL unchanged rule
+
+		{"\u3010אב\u3011", "\u3010בא\u3011"}, // paired CJK brackets
+		{"\u05D0≤\u05D1", "\u05D1≥\u05D0"},   // mirror the relation when swapping its operands
+		{"\u05D0≤12", "12≥\u05D0"},           // keep the digits in order
 	}
 	for _, tc := range tests {
 		visual, _ := resolveLineBidi(makeWords(tc.in), DirectionRTL)

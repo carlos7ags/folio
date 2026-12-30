@@ -437,33 +437,9 @@ func splitMixedBidiWord(w Word) []Word {
 	return subs
 }
 
-// bidiMirrorMap maps opening brackets to closing and vice versa for
-// UAX #9 rule L4 (mirrored characters). Only the commonly-used pairs
-// are included; the full BidiMirroring.txt has ~550 entries but the
-// vast majority are obscure mathematical symbols that rarely appear
-// in production documents.
-var bidiMirrorMap = map[rune]rune{
-	'(':      ')',
-	')':      '(',
-	'[':      ']',
-	']':      '[',
-	'{':      '}',
-	'}':      '{',
-	'<':      '>',
-	'>':      '<',
-	'\u00AB': '\u00BB', // « → »
-	'\u00BB': '\u00AB', // » → «
-	'\u2018': '\u2019', // ' → '
-	'\u2019': '\u2018', // ' → '
-	'\u201C': '\u201D', // " → "
-	'\u201D': '\u201C', // " → "
-	'\u2039': '\u203A', // ‹ → ›
-	'\u203A': '\u2039', // › → ‹
-}
-
-// mirrorBrackets substitutes mirrored bracket characters in s per
-// UAX #9 rule L4. Called on words within RTL runs so that e.g. "("
-// renders as ")" when the visual direction is right-to-left.
+// mirrorBrackets applies the character-based mirrors from BidiMirroring.txt
+// to RTL runs (UAX #9 rule L4). Characters without a mirror mapping keep
+// their original code point.
 func mirrorBrackets(s string) string {
 	// Fast path: check if any rune needs mirroring.
 	needsMirror := false
