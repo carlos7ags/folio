@@ -142,6 +142,9 @@ func TestMirrorBrackets(t *testing.T) {
 		{"no brackets", "no brackets"},
 		{"", ""},
 		{"(a[b]c)", ")a]b[c("},
+		{"［⟨∈⟩］", "］⟩∋⟨［"},
+		{"‘a’ “b”", "’a‘ ”b“"},
+		{"∫", "∫"}, // no Unicode mirror character
 	}
 	for _, tt := range tests {
 		got := mirrorBrackets(tt.in)
@@ -505,7 +508,7 @@ func TestBidiMixedScriptBoundaryTokens(t *testing.T) {
 // neutral tokens in RTL runs are mirrored and reversed.
 func TestBidiLTRWordInRTLRunPreservesInternalOrder(t *testing.T) {
 	// 1. Strong LTR words: Latin text, product codes, units
-	ltrWords := []string{"USD", "ISO-9001", "100mg", "(Business)", "(RC):"}
+	ltrWords := []string{"USD", "ISO-9001", "100mg", "A≤B", "(Business)", "(RC):"}
 	for _, text := range ltrWords {
 		words := []Word{
 			{Text: "\u05E9\u05DC\u05D5\u05DD", Width: 40}, // Hebrew "שלום"
@@ -535,6 +538,7 @@ func TestBidiLTRWordInRTLRunPreservesInternalOrder(t *testing.T) {
 		{input: "(:", expected: ":)"},
 		{input: "[*]", expected: "[*]"},
 		{input: "<-", expected: "->"},
+		{input: "≤", expected: "≥"},
 	}
 	for _, tc := range neutralTests {
 		words := []Word{
